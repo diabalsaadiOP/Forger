@@ -1,4 +1,4 @@
-import { Global, Module, type INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -44,10 +44,6 @@ const settingsDouble: SettingsReader = {
   models: async () => models,
 };
 
-@Global()
-@Module({ providers: [{ provide: SETTINGS_READER, useValue: settingsDouble }], exports: [SETTINGS_READER] })
-class FakeSettingsModule {}
-
 describe('Projects and runs (e2e)', () => {
   let t: TestDatabase;
   let g: TestGraph;
@@ -73,7 +69,9 @@ describe('Projects and runs (e2e)', () => {
       read: (...a: Parameters<Neo4jService['read']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.read(...a)),
       write: (...a: Parameters<Neo4jService['write']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.write(...a)),
     };
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule, FakeSettingsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(SETTINGS_READER)
+      .useValue(settingsDouble)
       .overrideProvider(getDrizzleToken())
       .useValue(db)
       .overrideProvider(Neo4jService)
