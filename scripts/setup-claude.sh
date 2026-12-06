@@ -32,6 +32,10 @@ SOURCES=(
   "headroomlabs-ai/headroom|skills"
 )
 
+# Skills whose names clash with Claude Code built-in commands (Claude Code refuses to load them).
+SKIP=("claude-api")
+for s in "${SKIP[@]}"; do rm -rf "$DEST/$s"; done
+
 for entry in "${SOURCES[@]}"; do
   IFS='|' read -r repo path name <<<"$entry"
   dir="$TMP/${repo//\//_}"
@@ -52,6 +56,7 @@ for entry in "${SOURCES[@]}"; do
   while IFS= read -r skillmd; do
     src="$(dirname "$skillmd")"
     skill="$(basename "$src")"
+    if [[ " ${SKIP[*]} " == *" $skill "* ]]; then echo "   - $skill (skipped: built-in command)"; continue; fi
     rm -rf "$DEST/$skill"
     cp -rL "$src" "$DEST/$skill"
     echo "   + $skill"
