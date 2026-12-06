@@ -1,3 +1,4 @@
+import { mockRunApi } from "./mock-runs";
 import type { ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
@@ -102,4 +103,5 @@ export const mockApi: ForgerApi = {
     // shortcut: fake id, the run screen and real POST /projects/:id/runs land with the pipeline (M5)
     return { runId: "run-143" };
   },
+  ...mockRunApi,
 };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, RunSummary } from "./api/types";
-import { projectBadge, runBadge, timeAgo } from "./format";
+import { diffTotals, projectBadge, runBadge, runStats, timeAgo } from "./format";
 
 const now = new Date("2026-12-06T12:00:00Z");
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -41,5 +41,15 @@ describe("runBadge", () => {
     expect(runBadge({ ...run, status: "running" }).tone).toBe("info");
     expect(runBadge({ ...run, status: "done" }).tone).toBe("good");
     expect(runBadge({ ...run, status: "failed" })).toEqual({ tone: "bad", label: "QA" });
+  });
+});
+
+describe("run summary helpers", () => {
+  it("formats stats with singular and plural", () => {
+    expect(runStats(41, 5, 1)).toBe("41 min · 5 stages · 1 send-back");
+    expect(runStats(3, 1, 0)).toBe("3 min · 1 stage · 0 send-backs");
+  });
+  it("sums diff lines", () => {
+    expect(diffTotals([{ added: 88, removed: 0 }, { added: 12, removed: 3 }])).toEqual({ added: 100, removed: 3 });
   });
 });

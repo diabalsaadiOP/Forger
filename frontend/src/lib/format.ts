@@ -21,6 +21,17 @@ export function projectBadge(p: Project): BadgeInfo {
   return { tone: "good", label: "Idle" };
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "41 min · 5 stages · 1 send-back" */
+export function runStats(minutes: number, stages: number, sendBacks: number): string {
+  return `${minutes} min · ${plural(stages, "stage")} · ${plural(sendBacks, "send-back")}`;
+}
+
+export function diffTotals(files: { added: number; removed: number }[]) {
+  return files.reduce((t, f) => ({ added: t.added + f.added, removed: t.removed + f.removed }), { added: 0, removed: 0 });
+}
+
 export function runBadge(r: RunSummary): BadgeInfo {
   const tone: Tone = { waiting: "warn", running: "info", done: "good", failed: "bad" }[r.status] as Tone;
   return { tone, label: r.stage };

@@ -27,4 +27,13 @@ export const httpApi: ForgerApi = {
     return res.json();
   },
   startRun: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/runs`, input),
+  async getRun(runId) {
+    const res = await fetch(`${API_URL}/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`GET run failed: HTTP ${res.status}`);
+    return res.json();
+  },
+  approveRun: (runId, note) => post(`/runs/${encodeURIComponent(runId)}/approve`, { note }),
+  rejectRun: (runId, reason) => post(`/runs/${encodeURIComponent(runId)}/reject`, { reason }),
+  cancelRun: (runId) => post(`/runs/${encodeURIComponent(runId)}/cancel`, {}),
 };

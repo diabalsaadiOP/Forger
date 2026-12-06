@@ -60,10 +60,61 @@ export type RunSetup = {
 
 export type StartRunInput = { request: string; personaId: string; models: Record<RunRole, string> };
 
+export type RunStage = {
+  label: string;
+  state: "done" | "current" | "gate" | "pending";
+  meta?: string;
+  note?: { text: string; tone: "good" | "warn" | "info" | "bad" | "muted" };
+};
+
+/** Plan text uses `backticks` for code spans. */
+export type RunPlan = {
+  model: string;
+  tokens: string;
+  personaCheck: string;
+  approach: string;
+  changes: string[];
+  decision?: { title: string; text: string };
+  promptLayers: { label: string; kind: string }[];
+  toolCalls: string[];
+  toolCallTotal: number;
+};
+
+export type RunResult = {
+  minutes: number;
+  sendBacks: number;
+  files: { path: string; added: number; removed: number }[];
+  qa: { headline: string; detail: string };
+  review: { headline: string; notes: string[] };
+  graph: string[];
+};
+
+export type RunDetail = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  repoUrl: string;
+  request: string;
+  status: "running" | "waiting" | "done" | "failed" | "cancelled";
+  stage: string;
+  branch: string;
+  personaName: string;
+  startedAt: string;
+  startedBy: string;
+  stages: RunStage[];
+  notice?: string;
+  plan?: RunPlan;
+  result?: RunResult; // set when done
+};
+
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
   listRecentRuns(): Promise<RunSummary[]>;
   getRunSetup(projectId: string): Promise<RunSetup | null>;
   startRun(projectId: string, input: StartRunInput): Promise<{ runId: string }>;
+  getRun(runId: string): Promise<RunDetail | null>;
+  approveRun(runId: string, note?: string): Promise<RunDetail>;
+  rejectRun(runId: string, reason: string): Promise<RunDetail>;
+  cancelRun(runId: string): Promise<RunDetail>;
 }
