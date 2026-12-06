@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ChatModule } from './chat/chat.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { GraphModule } from './graph/graph.module.js';
@@ -10,6 +11,16 @@ import { SettingsModule } from './settings/settings.module.js';
 
 // Each service adds one import line and one entry here for its module.
 @Module({
-  imports: [AppConfigModule, DatabaseModule, GraphModule, SessionModule, HealthModule, ProjectsModule, RunsModule, SettingsModule],
+  imports: [
+    AppConfigModule,
+    DatabaseModule,
+    GraphModule,
+    SessionModule,
+    HealthModule,
+    ProjectsModule,
+    RunsModule,
+    SettingsModule,
+    ChatModule,
+  ],
 })
 export class AppModule {}

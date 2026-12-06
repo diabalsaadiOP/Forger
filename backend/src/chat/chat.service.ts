@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import {
+  PROJECT_VIEW,
+  SETTINGS_READER,
+  type ModelOption,
+  type ProjectView,
+  type ProjectViewReader,
+  type RoleSetup,
+  type SettingsReader,
+} from '../contracts/services.js';
+import type { Database } from '../database/database.js';
+import { CurrentTeam } from '../session/current-team.js';
+import { conversations, messages } from './chat.schema.js';
+import type { SendMessage } from './chat.schemas.js';
+import type { ChatMessage, ToolCall } from './chat.types.js';
+import { REPLY_GENERATOR, type ReplyGenerator } from './reply-generator.js';
+
+export type ChatThread = {
+  project: ProjectView;
+  title: string;
+  roles: { role: RoleSetup['role']; label: string }[];
+  models: ModelOption[];
+  defaultRole: 'architect';
+  defaultModelId: string;
+  toolsLine: string;
+  messages: ChatMessage[];
+};
+
+export type ChatStreamEvent =
+  | { event: 'tool_call'; data: ToolCall }
+  | { event: 'token'; data: { text: string } }
+  | { event: 'done'; data: ChatMessage };
+
+export type PreparedSend = { teamId: string; projectId: string; body: SendMessage; speaker: string };
+
+const stripPrefix = (label: string) => label.replace(/^\d · /, '');
+type MessageRow = typeof messages.$inferSelect;
+
+function toMessage(row: MessageRow): ChatMessage {
+  return {
+    id: row.id,
+    role: row.role as ChatMessage['role'],
+    text: row.text,
+    ...(row.speaker ? { speaker: row.speaker } : {}),
+    ...(row.toolCalls ? { toolCalls: row.toolCalls as ToolCall[] } : {}),
+    ...(row.sources ? { sources: row.sources as string[] } : {}),
+  };
+}
+
+@Injectable()
+export class ChatService {
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly currentTeam: CurrentTeam,
+    @Inject(PROJECT_VIEW) private readonly projects: ProjectViewReader,
+    @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
+    @Inject(REPLY_GENERATOR) private readonly replies: ReplyGenerator,
+  ) {}
+
+  async thread(projectId: string): Promise<ChatThread> {
+    const teamId = this.currentTeam.teamId;
+    const project = await this.projects.get(teamId, projectId);
+    if (!project) throw new NotFoundException(`Unknown project ${projectId}`);
+    const [roles, models] = await Promise.all([
+      this.settings.roleSetups(teamId, projectId),
+      this.settings.models(teamId, projectId),
+    ]);
+    const [conversation] = await this.latestConversation(teamId, projectId);
+    const rows = conversation
+      ? await this.db
+          .select()
+          .from(messages)
+          .where(and(eq(messages.teamId, teamId), eq(messages.conversationId, conversation.id)))
+          .orderBy(asc(messages.position))
+      : [];
+    const architect = roles.find((r) => r.role === 'architect');
+    return {
+      project,
+      title: conversation?.title ?? 'New chat',
+      roles: roles.map((r) => ({ role: r.role, label: stripPrefix(r.label) })),
+      models,
+      defaultRole: 'architect',
+      defaultModelId: architect?.defaultModelId ?? models[0]?.id ?? '',
+      toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
+      messages: rows.map(toMessage),
+    };
+  }
+
+  /** Everything that can fail with 404 or 400, so it happens before the stream starts. */
+  async prepare(projectId: string, body: SendMessage): Promise<PreparedSend> {
+    const teamId = this.currentTeam.teamId;
+    if (!(await this.projects.get(teamId, projectId))) throw new NotFoundException(`Unknown project ${projectId}`);
+    const [roles, models] = await Promise.all([
+      this.settings.roleSetups(teamId, projectId),
+      this.settings.models(teamId, projectId),
+    ]);
+    const role = roles.find((r) => r.role === body.role);
+    if (!role) throw new BadRequestException(`Unknown role ${body.role} for this project`);
+    const model = models.find((m) => m.id === body.modelId);
+    if (!model) throw new BadRequestException(`Unknown model ${body.modelId} for this project`);
+    return { teamId, projectId, body, speaker: `${stripPrefix(role.label)} · ${model.label.split(' · ')[0]}` };
+  }
+
+  /**
+   * Persists the user message, then yields the reply events and persists the assistant message.
+   * Disconnect rule: when `signal` aborts (the client went away) the generator is stopped and the assistant
+   * message is NOT written, so there is never a half-written reply; the user message stays.
+   */
+  async *send(prepared: PreparedSend, signal: AbortSignal): AsyncGenerator<ChatStreamEvent> {
+    const { teamId, projectId, body, speaker } = prepared;
+    const conversationId = await this.saveUserMessage(teamId, projectId, body.text);
+
+    const toolCalls: ToolCall[] = [];
+    let sources: string[] = [];
+    let text = '';
+    for await (const e of this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal })) {
+      if (signal.aborted) return;
+      if (e.type === 'tool_call') {
+        toolCalls.push(e.toolCall);
+        yield { event: 'tool_call', data: e.toolCall };
+      } else if (e.type === 'token') {
+        text += e.text;
+        yield { event: 'token', data: { text: e.text } };
+      } else {
+        sources = e.sources;
+      }
+    }
+    if (signal.aborted) return;
+
+    const message: ChatMessage = { id: randomUUID(), role: 'assistant', text, speaker, toolCalls, sources };
+    await this.db.transaction(async (tx) => {
+      await tx.insert(messages).values({
+        id: message.id,
+        teamId,
+        conversationId,
+        role: 'assistant',
+        text,
+        speaker,
+        toolCalls,
+        sources,
+        position: await this.nextPosition(tx, conversationId),
+      });
+      await tx.update(conversations).set({ updatedAt: new Date() }).where(and(eq(conversations.teamId, teamId), eq(conversations.id, conversationId)));
+    });
+    yield { event: 'done', data: message };
+  }
+
+  private latestConversation(teamId: string, projectId: string) {
+    return this.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, projectId)))
+      .orderBy(desc(conversations.updatedAt))
+      .limit(1);
+  }
+
+  private async nextPosition(db: Pick<Database, 'select'>, conversationId: string): Promise<number> {
+    const [row] = await db
+      .select({ max: sql<number>`coalesce(max(${messages.position}), 0)::int` })
+      .from(messages)
+      .where(eq(messages.conversationId, conversationId));
+    return (row?.max ?? 0) + 1;
+  }
+
+  // shortcut: two simultaneous first messages in a project can create two conversations, and two simultaneous sends in one conversation can collide on the unique position (the loser gets a 500); add a lock or retry when a project has several active users.
+  private async saveUserMessage(teamId: string, projectId: string, text: string): Promise<string> {
+    return this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(conversations)
+        .where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, projectId)))
+        .orderBy(desc(conversations.updatedAt))
+        .limit(1);
+      const id = existing?.id ?? randomUUID();
+      if (!existing) {
+        await tx.insert(conversations).values({ id, teamId, projectId, title: text.slice(0, 80) });
+      }
+      await tx.insert(messages).values({
+        id: randomUUID(),
+        teamId,
+        conversationId: id,
+        role: 'user',
+        text,
+        position: await this.nextPosition(tx, id),
+      });
+      await tx.update(conversations).set({ updatedAt: new Date() }).where(and(eq(conversations.teamId, teamId), eq(conversations.id, id)));
+      return id;
+    });
+  }
+}
