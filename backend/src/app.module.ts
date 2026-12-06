@@ -3,11 +3,13 @@ import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { HealthModule } from './health/health.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
+import { RunsModule } from './runs/runs.module.js';
 import { SessionModule } from './session/session.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 
-// Phase 2 agents: add exactly one import line and one entry here for your module.
+// Each service adds one import line and one entry here for its module.
 @Module({
-  imports: [AppConfigModule, DatabaseModule, GraphModule, SessionModule, HealthModule, SettingsModule],
+  imports: [AppConfigModule, DatabaseModule, GraphModule, SessionModule, HealthModule, ProjectsModule, RunsModule, SettingsModule],
 })
 export class AppModule {}
