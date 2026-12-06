@@ -1,0 +1,115 @@
+// Shared helpers for DB-backed tests against the LIVE Neon and Aura databases.
+// The safety rules from docs/backend-agents.md are enforced here in code; do not re-implement them.
+import { randomBytes } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import neo4j from 'neo4j-driver';
+import { Client } from 'pg';
+import { validateEnv, type Env } from '../src/config/env.js';
+import { Neo4jService } from '../src/graph/neo4j.service.js';
+
+const SCHEMA_NAME = /^test_[a-z][a-z0-9]*_[a-z0-9]{8}$/;
+
+function randomSuffix(): string {
+  return randomBytes(6).toString('hex').slice(0, 8);
+}
+
+/** Loads backend/.env into process.env (real environment variables win). Safe to call repeatedly. */
+export function loadTestEnv(): Env {
+  try {
+    process.loadEnvFile('.env'); // cwd is backend/ for `npm test`
+  } catch {
+    // no .env file: rely on the real environment
+  }
+  return validateEnv(process.env);
+}
+
+/** Throws unless `name` is a throwaway schema created by `createTestDatabase`. Guards every DROP. */
+export function assertTestSchemaName(name: string): void {
+  if (!name.startsWith('test_') || !SCHEMA_NAME.test(name)) {
+    throw new Error(`Refusing to touch schema "${name}": only test_<service>_<8 chars> schemas may be dropped`);
+  }
+}
+
+/** Throws unless a Cypher delete is scoped to one test run (`$testRun`) and is not an unscoped delete. */
+export function assertScopedDelete(cypher: string): void {
+  if (!/\bDELETE\b/i.test(cypher)) return;
+  if (!cypher.includes('$testRun') || !/testRun\s*:\s*\$testRun|testRun\s*=\s*\$testRun/.test(cypher)) {
+    throw new Error('Refusing an unscoped Neo4j delete: match nodes by testRun = $testRun');
+  }
+}
+
+export type TestDatabase = {
+  /** `test_<service>_<8 random chars>`; the tables below live only here. */
+  schemaName: string;
+  /** Drizzle on a single pinned connection whose search_path is the test schema. Use your real tables with it. */
+  db: NodePgDatabase;
+  /** Drops ONLY the test schema (after re-checking its name) and closes the connection. Call in afterAll. */
+  teardown: () => Promise<void>;
+};
+
+/**
+ * Creates a throwaway schema, creates every table found in `schema` (your `<service>.schema.ts` exports,
+ * `import * as schema from './x.schema.js'`) inside it, and points the connection at it.
+ * Never touches `public`. Drop it with `teardown()`.
+ */
+export async function createTestDatabase(service: string, schema: Record<string, unknown>): Promise<TestDatabase> {
+  if (!/^[a-z][a-z0-9]*$/.test(service)) throw new Error('service must be lowercase letters and digits, e.g. "projects"');
+  const env = loadTestEnv();
+  const schemaName = `test_${service}_${randomSuffix()}`;
+  assertTestSchemaName(schemaName);
+
+  // One Client, not a Pool: session state (search_path) must stay on one connection.
+  const client = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10_000 });
+  await client.connect();
+  const teardown = async () => {
+    try {
+      assertTestSchemaName(schemaName);
+      await client.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+    } finally {
+      await client.end();
+    }
+  };
+  try {
+    await client.query(`CREATE SCHEMA "${schemaName}"`);
+    await client.query(`SET search_path TO "${schemaName}"`);
+    // drizzle-kit renders the DDL for tables declared in the public schema; search_path puts them in the test schema.
+    const { generateDrizzleJson, generateMigration } = await import('drizzle-kit/api-postgres');
+    const ddl = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson(schema));
+    for (const statement of ddl) await client.query(statement);
+  } catch (error) {
+    await teardown();
+    throw error;
+  }
+  return { schemaName, db: drizzle({ client }), teardown };
+}
+
+export type TestGraph = {
+  /** Put this on EVERY node the test creates: `CREATE (n:Project {teamId: $teamId, testRun: $testRun})`. */
+  testRun: string;
+  /** A team id for test nodes (use it as `teamId` in `graph.read/write`). */
+  teamId: string;
+  /** The real service, connected to Aura. */
+  graph: Neo4jService;
+  /** Deletes only nodes whose testRun equals this run's tag. Call in afterAll. */
+  cleanup: () => Promise<void>;
+};
+
+/** Creates a tag for this test run and a `Neo4jService` wired to Aura. Always call `cleanup()` in afterAll. */
+export function createTestGraph(service: string): TestGraph {
+  const env = loadTestEnv();
+  const testRun = `${service}-${randomSuffix()}`;
+  const graph = new Neo4jService(new ConfigService<Env, true>(env));
+  const cleanup = async () => {
+    const cypher = 'MATCH (n {testRun: $testRun}) DETACH DELETE n';
+    assertScopedDelete(cypher);
+    const driver = neo4j.driver(env.NEO4J_URI, neo4j.auth.basic(env.NEO4J_USERNAME, env.NEO4J_PASSWORD));
+    try {
+      await driver.executeQuery(cypher, { testRun }, { database: env.NEO4J_DATABASE });
+    } finally {
+      await driver.close();
+      await graph.onModuleDestroy();
+    }
+  };
+  return { testRun, teamId: `test-${testRun}`, graph, cleanup };
+}

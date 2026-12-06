@@ -1,7 +1,12 @@
 import { Module } from '@nestjs/common';
-import { HealthController } from './health.controller.js';
+import { AppConfigModule } from './config/config.module.js';
+import { DatabaseModule } from './database/database.module.js';
+import { GraphModule } from './graph/graph.module.js';
+import { HealthModule } from './health/health.module.js';
+import { SessionModule } from './session/session.module.js';
 
+// Phase 2 agents: add exactly one import line and one entry here for your module.
 @Module({
-  controllers: [HealthController],
+  imports: [AppConfigModule, DatabaseModule, GraphModule, SessionModule, HealthModule],
 })
 export class AppModule {}

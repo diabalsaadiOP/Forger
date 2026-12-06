@@ -1,0 +1,27 @@
+import { z } from 'zod';
+
+/** Every environment variable the backend reads. Add new keys here so a missing one fails at boot. */
+export const envSchema = z.object({
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
+  DATABASE_URL: z.url(),
+  NEO4J_URI: z.string().min(1),
+  NEO4J_USERNAME: z.string().min(1),
+  NEO4J_PASSWORD: z.string().min(1),
+  NEO4J_DATABASE: z.string().min(1),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/**
+ * Parses raw env. On failure throws an error naming the offending keys only.
+ * Never include the value: zod messages for urls and strings can echo input.
+ */
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const result = envSchema.safeParse(raw);
+  if (result.success) return result.data;
+  const keys = [...new Set(result.error.issues.map((i) => i.path.join('.') || '(root)'))];
+  throw new Error(
+    `Invalid or missing environment variables: ${keys.join(', ')}. Set them in backend/.env (see .env.example).`,
+  );
+}
