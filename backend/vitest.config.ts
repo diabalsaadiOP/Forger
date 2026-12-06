@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    // The live Neon pooler can drop a session's search_path when several test files hit it at once.
+    fileParallelism: false,
     include: ['**/*.spec.ts'],
   },
 });

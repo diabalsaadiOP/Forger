@@ -1,0 +1,16 @@
+import { z } from 'zod';
+
+export const roleSchema = z.enum(['architect', 'dev', 'qa', 'review']);
+
+export const sendMessageSchema = z.object({
+  role: roleSchema,
+  modelId: z.string().min(1).max(100),
+  text: z.string().trim().min(1, 'Message is empty').max(4000, 'Message is longer than 4000 characters'),
+});
+export type SendMessage = z.infer<typeof sendMessageSchema>;
+
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(1, 'q is required').max(200, 'q is longer than 200 characters'),
+  limit: z.coerce.number().int().min(1).max(25).default(10),
+});
+export type SearchQuery = z.infer<typeof searchQuerySchema>;
