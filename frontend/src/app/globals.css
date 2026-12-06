@@ -1,26 +1,44 @@
 @import "tailwindcss";
+@import "./tokens.css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Only token colors exist: Tailwind's default palette is removed on purpose. */
+@theme {
+  --color-*: initial;
+  /* The mockups use the browser's default line height, not Tailwind's fixed ones. */
+  --text-xs--line-height: normal;
+  --text-sm--line-height: normal;
+  --text-base--line-height: normal;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-bg: var(--bg);
+  --color-bg2: var(--bg2);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-field: var(--field);
+  --color-active: var(--active);
+  --color-divider: var(--divider);
+  --color-border: var(--border);
+  --color-border2: var(--border2);
+  --color-avatar: var(--avatar);
+  --color-faint: var(--faint);
+  --color-text: var(--text);
+  --color-text2: var(--text2);
+  --color-text3: var(--text3);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-onaccent: var(--onaccent);
+  --color-accenttext: var(--accenttext);
+  --color-accentbg: var(--accentbg);
+  --color-warn: var(--warn);
+  --color-good: var(--good);
+  --color-info: var(--info);
+  --color-infotext: var(--infotext);
+  --color-bad: var(--bad);
+  --font-sans: var(--font-inter), Inter, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  @apply bg-bg font-sans text-sm text-text;
 }
