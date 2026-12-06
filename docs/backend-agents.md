@@ -63,3 +63,11 @@ Board directory: `/tmp/claude-1001/-home-diab-alsadi-Desktop-Forger/0443c95e-9a0
 3. Start the server (`PORT` of your own: Foundation 4101, Projects and runs 4102, Settings 4103, Chat 4104) and exercise every endpoint you own with `curl`; show that the response JSON matches the frontend type, and that unknown ids return 404 and invalid input returns 400 with a useful message.
 4. Committed on your worktree branch (`git add backend` plus any shared file you were told to touch; message ends with the line `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`). First run `git merge --ff-only main` in your worktree if it was branched from an old commit.
 5. A short factual report: branch and commit, files touched, shared-file edits, board entries, what ran against which database, what you could not verify, shortcuts left. Never include secret values.
+
+## Cross-service contracts (added by the orchestrator, binding for phase 2)
+
+`backend/src/contracts/services.ts` defines the interfaces and injection tokens the services use to talk to each other: `PROJECT_LOOKUP` and `PROJECT_VIEW` (provided by Projects and runs), `SETTINGS_READER` (provided by Settings). Never import another service's class or module. Inject the token, provide your own implementation with `{ provide: TOKEN, useExisting: YourService }`, make your module `@Global()` and export the token. In your own tests use a test double for every token you consume. Keep the dependency graph acyclic: `ProjectsService` is a leaf (it injects no other service), `SettingsService` may inject `PROJECT_LOOKUP`, and the project view, run setup and chat may inject both. If you need a method that is not in the contract, append the request to the owner's board file; do not edit `contracts/services.ts` without telling the orchestrator on the board.
+
+## Seeds
+
+Each service ships an idempotent `seed(db)` in `src/<service>/seed.ts` (insert with `on conflict do nothing`), using the same sample data as the frontend mocks so the UI looks the same against the real backend. Do not run seeds against `public`; test them inside your throwaway schema. The orchestrator runs them after the migration.
