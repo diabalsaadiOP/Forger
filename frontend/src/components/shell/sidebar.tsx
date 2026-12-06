@@ -1,5 +1,6 @@
 import { api } from "@/lib/api";
-import { NavLink } from "./nav-link";
+import { connection } from "next/server";
+import { NavLink, ProjectNavLink } from "./nav-link";
 import { UserMenu } from "./user-menu";
 
 export function SidebarFrame({ children }: { children: React.ReactNode }) {
@@ -14,26 +15,23 @@ export function SidebarFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-// shortcut: Chat and Settings link to planned routes that do not exist yet (they 404), build with their screens
-const links = [
-  { href: "/projects", label: "Projects" },
-  { href: "/chat", label: "Chat" },
-  { href: "/team/settings", label: "Settings" },
-];
-
 export async function Sidebar() {
-  const { user, team } = await api.getSession();
+  await connection(); // the project list can carry relative times
+  const [{ user, team }, projects] = await Promise.all([api.getSession(), api.listProjects()]);
+  const fallbackProjectId = projects[0]?.id;
   return (
     <SidebarFrame>
       {/* shortcut: team switcher is display-only, one team for now */}
       <button type="button" className="mb-3.5 flex items-center justify-between rounded-md border border-border bg-panel2 px-2.5 py-[9px] text-left">
         {team.name} <span aria-hidden className="text-muted">▾</span>
       </button>
-      {links.map((l) => (
-        <NavLink key={l.href} href={l.href}>
-          {l.label}
-        </NavLink>
-      ))}
+      <NavLink href="/projects">Projects</NavLink>
+      <ProjectNavLink tool="chat" fallbackProjectId={fallbackProjectId}>
+        Chat
+      </ProjectNavLink>
+      <ProjectNavLink tool="settings" fallbackProjectId={fallbackProjectId}>
+        Settings
+      </ProjectNavLink>
       <div className="grow" />
       <UserMenu name={user.name} role={user.role} />
     </SidebarFrame>
