@@ -1,4 +1,4 @@
-import type { ForgerApi, Project, RunSummary } from "./types";
+import type { ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -46,6 +46,26 @@ const runs = (): RunSummary[] => [
   { id: "run-139", projectId: "billing", projectName: "Billing service", request: "Export invoices as CSV", status: "done", stage: "Done", branch: "forger/run-139", startedAt: ago(DAY) },
 ];
 
+const personas: Persona[] = [
+  { id: "enterprise-saas", name: "Enterprise SaaS", summary: "Formal voice · NestJS conventions · Portal UI kit" },
+  { id: "forger-house", name: "Forger house style", summary: "Plain voice · Ponytail rules · Dark dev UI" },
+];
+
+const models: ModelOption[] = [
+  { id: "claude-opus", label: "Claude Opus · Anthropic" },
+  { id: "claude-sonnet", label: "Claude Sonnet · Anthropic" },
+  { id: "gpt", label: "GPT · OpenAI" },
+  { id: "gemini", label: "Gemini · Google" },
+  { id: "qwen3-coder", label: "Qwen 3 Coder · Ollama" },
+];
+
+const roles: RoleSetup[] = [
+  { role: "architect", label: "1 · Architect", models, defaultModelId: "claude-opus", pinnedSkills: ["gitnexus-plan", "doc-coauthoring"], gate: "Approval gate: you approve the plan" },
+  { role: "dev", label: "2 · Dev", models, defaultModelId: "claude-sonnet", pinnedSkills: ["ponytail", "nestjs-auth"] },
+  { role: "qa", label: "3 · QA", models, defaultModelId: "qwen3-coder", pinnedSkills: ["webapp-testing", "nestjs-testing"] },
+  { role: "review", label: "4 · Review", models, defaultModelId: "gpt", pinnedSkills: ["ponytail-review", "security-audit"] },
+];
+
 // FORGER_MOCK_EMPTY=1 returns no projects or runs, to exercise the empty state.
 const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
 
@@ -59,5 +79,27 @@ export const mockApi: ForgerApi = {
   },
   async listRecentRuns() {
     return empty() ? [] : runs();
+  },
+  async getRunSetup(projectId) {
+    const project = (empty() ? [] : projects()).find((p) => p.id === projectId);
+    if (!project) return null;
+    return {
+      project,
+      repo: project.repoUrl.replace(/^github\.com\//, ""),
+      baseBranch: "main",
+      nextBranch: "forger/run-143",
+      // the project's own persona first, so it is the default
+      personas: [...personas].sort((a, b) => Number(b.id === project.persona.id) - Number(a.id === project.persona.id)),
+      roles,
+      tools: { skills: { total: project.skillCount, team: project.skillCount - 5, project: 5 }, mcpServers: ["github", "postgres", "figma"].slice(0, project.mcpCount), needsApproval: ["postgres.execute"] },
+      similarRuns: [
+        { project: "Billing service", title: "Add SAML login", ref: "ADR-012" },
+        { project: "HR app", title: "Session timeout policy" },
+      ],
+    } satisfies RunSetup;
+  },
+  async startRun() {
+    // shortcut: fake id, the run screen and real POST /projects/:id/runs land with the pipeline (M5)
+    return { runId: "run-143" };
   },
 };

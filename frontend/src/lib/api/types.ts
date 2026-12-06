@@ -28,8 +28,42 @@ export type RunSummary = {
   startedAt: string;
 };
 
+export type RunRole = "architect" | "dev" | "qa" | "review";
+
+export type Persona = { id: string; name: string; summary: string };
+export type ModelOption = { id: string; label: string };
+
+export type RoleSetup = {
+  role: RunRole;
+  label: string;
+  models: ModelOption[];
+  defaultModelId: string;
+  pinnedSkills: string[];
+  gate?: string; // approval gate shown after this role
+};
+
+/** Everything the New run screen needs for one project. */
+export type RunSetup = {
+  project: Project;
+  repo: string;
+  baseBranch: string;
+  nextBranch: string;
+  personas: Persona[];
+  roles: RoleSetup[];
+  tools: {
+    skills: { total: number; team: number; project: number };
+    mcpServers: string[];
+    needsApproval: string[];
+  };
+  similarRuns: { project: string; title: string; ref?: string }[];
+};
+
+export type StartRunInput = { request: string; personaId: string; models: Record<RunRole, string> };
+
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
   listRecentRuns(): Promise<RunSummary[]>;
+  getRunSetup(projectId: string): Promise<RunSetup | null>;
+  startRun(projectId: string, input: StartRunInput): Promise<{ runId: string }>;
 }
