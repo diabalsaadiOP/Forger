@@ -28,7 +28,9 @@ describe('live helpers', () => {
       await t.db.insert(widgets).values({ id: 1, teamId: 'a' });
       expect(await t.db.select().from(widgets)).toEqual([{ id: 1, teamId: 'a' }]);
       const where = await t.db.execute(sql`select table_schema from information_schema.tables where table_name = 'widgets'`);
-      expect(where.rows.map((r) => r.table_schema)).toEqual([t.schemaName]);
+      // drizzle-orm@rc types execute() as an array, but node-postgres returns a QueryResult with `rows`
+      const rows = (where as unknown as { rows: { table_schema: string }[] }).rows;
+      expect(rows.map((r) => r.table_schema)).toEqual([t.schemaName]);
     } finally {
       await t.teardown();
     }
