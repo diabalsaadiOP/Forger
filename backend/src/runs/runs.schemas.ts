@@ -1,0 +1,15 @@
+import { z } from 'zod';
+
+const modelId = z.string().trim().min(1, 'A model id is required');
+
+export const startRunSchema = z.object({
+  request: z.string().trim().min(1, 'Describe what you want built.').max(4000, 'The request is limited to 4000 characters.'),
+  personaId: z.string().trim().min(1, 'A persona is required'),
+  models: z.object({ architect: modelId, dev: modelId, qa: modelId, review: modelId }),
+});
+export type StartRun = z.infer<typeof startRunSchema>;
+
+export const approveSchema = z.object({ note: z.string().trim().max(1000).optional() });
+export const rejectSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required to send a plan back.').max(1000) });
+export const idSchema = z.string().trim().min(1).max(100);
+export const recentSchema = z.object({ recent: z.stringbool().optional() });

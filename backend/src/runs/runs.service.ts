@@ -1,0 +1,237 @@
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import {
+  PROJECT_LOOKUP,
+  PROJECT_VIEW,
+  SETTINGS_READER,
+  type ProjectLookup,
+  type ProjectRecord,
+  type ProjectViewReader,
+  type SettingsReader,
+} from '../contracts/services.js';
+import type { Database } from '../database/database.js';
+import { Neo4jService } from '../graph/neo4j.service.js';
+import { CurrentTeam } from '../session/current-team.js';
+import { approve, cancel, initialStages, reject, type RunTransition } from './run-state.js';
+import { runCounters, runs } from './runs.schema.js';
+import type { StartRun } from './runs.schemas.js';
+import type { RunDetail, RunSummary } from './runs.types.js';
+
+const GRAPH_TIMEOUT_MS = 3_000;
+const RECENT_LIMIT = 20;
+
+const UPSERT_RUN = `
+MERGE (r:Run {id: $id, teamId: $teamId})
+SET r.projectId = $projectId, r.request = $request, r.status = $status, r.branch = $branch, r.updatedAt = timestamp()`;
+
+// shortcut: "similar" is the latest runs of other projects with their decision ref, no semantic ranking, upgrade with embeddings when graph search lands
+const SIMILAR_RUNS = `
+MATCH (r:Run {teamId: $teamId}) WHERE r.projectId <> $projectId
+OPTIONAL MATCH (r)--(d:Decision {teamId: $teamId})
+RETURN r.projectId AS projectId, r.request AS title, head(collect(coalesce(d.ref, d.id))) AS ref
+ORDER BY max(r.updatedAt) DESC LIMIT 3`;
+
+type RunRow = typeof runs.$inferSelect;
+
+@Injectable()
+export class RunsService {
+  private readonly logger = new Logger(RunsService.name);
+
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    @Inject(PROJECT_LOOKUP) private readonly projects: ProjectLookup,
+    @Inject(PROJECT_VIEW) private readonly view: ProjectViewReader,
+    @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
+    private readonly graph: Neo4jService,
+    private readonly current: CurrentTeam,
+  ) {}
+
+  private get teamId() {
+    return this.current.teamId;
+  }
+
+  async listRecent(): Promise<RunSummary[]> {
+    const [rows, projects] = await Promise.all([
+      this.db.select().from(runs).where(eq(runs.teamId, this.teamId)).orderBy(desc(runs.startedAt)).limit(RECENT_LIMIT),
+      this.projects.list(this.teamId),
+    ]);
+    const names = new Map(projects.map((p) => [p.id, p.name]));
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.projectId,
+      projectName: names.get(r.projectId) ?? r.projectId,
+      request: r.request,
+      // the summary type has no "cancelled"; a cancelled run is reported as failed
+      status: r.status === 'cancelled' ? 'failed' : r.status,
+      stage: r.stage,
+      branch: r.branch,
+      startedAt: r.startedAt.toISOString(),
+    }));
+  }
+
+  async get(id: string): Promise<RunDetail> {
+    return this.detail(await this.row(id));
+  }
+
+  async runSetup(projectId: string) {
+    const project = await this.requireProject(projectId);
+    const view = await this.view.get(this.teamId, projectId);
+    if (!view) throw new NotFoundException('Project not found.');
+    const [personas, roles, tools, last, similarRuns] = await Promise.all([
+      this.settings.personas(this.teamId, projectId),
+      this.settings.roleSetups(this.teamId, projectId),
+      this.settings.runTools(this.teamId, projectId),
+      this.db.select({ last: runCounters.last }).from(runCounters).where(eq(runCounters.teamId, this.teamId)),
+      this.similarRuns(projectId),
+    ]);
+    return {
+      project: view,
+      repo: project.repoUrl.replace(/^github\.com\//, ''),
+      baseBranch: 'main', // shortcut: always main, read the repo default branch when the GitHub integration lands
+      // a preview, not a reservation: another start may take this number first
+      nextBranch: `forger/run-${(last[0]?.last ?? 0) + 1}`,
+      // the project's own persona first, so it is the default
+      personas: [...personas].sort((a, b) => Number(b.id === project.personaId) - Number(a.id === project.personaId)),
+      roles,
+      tools,
+      similarRuns,
+    };
+  }
+
+  async start(projectId: string, input: StartRun): Promise<{ runId: string }> {
+    const project = await this.requireProject(projectId);
+    const [personas, roles] = await Promise.all([this.settings.personas(this.teamId, projectId), this.settings.roleSetups(this.teamId, projectId)]);
+    const persona = personas.find((p) => p.id === input.personaId);
+    if (!persona) throw new BadRequestException(`Unknown persona "${input.personaId}" for this project.`);
+    for (const setup of roles) {
+      const chosen = input.models[setup.role];
+      if (!setup.models.some((m) => m.id === chosen)) throw new BadRequestException(`Unknown model "${chosen}" for the ${setup.role} role.`);
+    }
+
+    // One atomic statement allocates the number: concurrent starts serialize on the counter row.
+    const [counter] = await this.db
+      .insert(runCounters)
+      .values({ teamId: this.teamId, last: 1 })
+      .onConflictDoUpdate({ target: runCounters.teamId, set: { last: sql`${runCounters.last} + 1` } })
+      .returning({ last: runCounters.last });
+    const id = `run-${counter!.last}`;
+    const [row] = await this.db
+      .insert(runs)
+      .values({
+        teamId: this.teamId,
+        id,
+        projectId: project.id,
+        request: input.request,
+        status: 'waiting',
+        stage: 'Approval gate',
+        branch: `forger/${id}`,
+        personaName: persona.name,
+        startedBy: this.current.user.name,
+        startedAt: new Date(),
+        stages: initialStages(),
+        // shortcut: no plan until the Architect agent runs (M5)
+      })
+      .returning();
+    await this.syncGraph(row!);
+    return { runId: id };
+  }
+
+  approve(id: string, note: string | undefined) {
+    return this.transition(id, (r) => approve(r, note, this.current.user.name));
+  }
+
+  reject(id: string, reason: string) {
+    return this.transition(id, (r) => reject(r, reason));
+  }
+
+  cancel(id: string) {
+    return this.transition(id, cancel);
+  }
+
+  /** Applies a state-machine transition; the update is conditional on the status read, so racing changes cannot both win. */
+  private async transition(id: string, apply: (r: RunRow) => RunTransition): Promise<RunDetail> {
+    const current = await this.row(id);
+    const next = apply(current);
+    const [updated] = await this.db
+      .update(runs)
+      .set(next)
+      .where(and(eq(runs.teamId, this.teamId), eq(runs.id, id), eq(runs.status, current.status)))
+      .returning();
+    if (!updated) {
+      // someone else changed it first: 409 with the new status
+      throw new ConflictException(`This run is ${(await this.row(id)).status} and can no longer be changed.`);
+    }
+    await this.syncGraph(updated);
+    return this.detail(updated);
+  }
+
+  private async row(id: string): Promise<RunRow> {
+    const [row] = await this.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.teamId, this.teamId), eq(runs.id, id)));
+    if (!row) throw new NotFoundException('Run not found.');
+    return row;
+  }
+
+  private async requireProject(id: string): Promise<ProjectRecord> {
+    const project = await this.projects.findById(this.teamId, id);
+    if (!project) throw new NotFoundException('Project not found.');
+    return project;
+  }
+
+  private async detail(r: RunRow): Promise<RunDetail> {
+    const project = await this.projects.findById(this.teamId, r.projectId);
+    const detail: RunDetail = {
+      id: r.id,
+      projectId: r.projectId,
+      projectName: project?.name ?? r.projectId,
+      repoUrl: project?.repoUrl ?? '',
+      request: r.request,
+      status: r.status,
+      stage: r.stage,
+      branch: r.branch,
+      personaName: r.personaName,
+      startedAt: r.startedAt.toISOString(),
+      startedBy: r.startedBy,
+      stages: r.stages,
+    };
+    if (r.notice) detail.notice = r.notice;
+    if (r.plan) detail.plan = r.plan;
+    if (r.result) detail.result = r.result;
+    return detail;
+  }
+
+  /** Best-effort: a graph failure or a slow graph never fails or stalls the request for more than GRAPH_TIMEOUT_MS. */
+  private async syncGraph(r: RunRow): Promise<void> {
+    const params = { id: r.id, projectId: r.projectId, request: r.request, status: r.status, branch: r.branch };
+    try {
+      await withTimeout(this.graph.write(this.teamId, UPSERT_RUN, params));
+    } catch (error) {
+      this.logger.warn(`Run ${r.id} not synced to the graph: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async similarRuns(projectId: string): Promise<{ project: string; title: string; ref?: string }[]> {
+    try {
+      const [rows, projects] = await Promise.all([
+        withTimeout(this.graph.read<{ projectId: string; title: string; ref: string | null }>(this.teamId, SIMILAR_RUNS, { projectId })),
+        this.projects.list(this.teamId),
+      ]);
+      const names = new Map(projects.map((p) => [p.id, p.name]));
+      return rows.map((r) => ({ project: names.get(r.projectId) ?? r.projectId, title: r.title, ...(r.ref ? { ref: r.ref } : {}) }));
+    } catch (error) {
+      this.logger.warn(`Similar runs unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('graph timed out')), GRAPH_TIMEOUT_MS);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}

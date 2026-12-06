@@ -1,0 +1,50 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Query, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { approveSchema, idSchema, recentSchema, rejectSchema, startRunSchema, type StartRun } from './runs.schemas.js';
+import { RunsService } from './runs.service.js';
+
+// Matches the paths and types in frontend/src/lib/api/http.ts and types.ts.
+@ApiTags('runs')
+@Controller()
+@UsePipes(new StandardSchemaValidationPipe())
+export class RunsController {
+  constructor(private readonly runs: RunsService) {}
+
+  @Get('projects/:id/run-setup')
+  runSetup(@Param('id', { schema: idSchema }) id: string) {
+    return this.runs.runSetup(id);
+  }
+
+  @Post('projects/:id/runs')
+  start(@Param('id', { schema: idSchema }) id: string, @Body({ schema: startRunSchema }) body: StartRun) {
+    return this.runs.start(id, body);
+  }
+
+  @Get('runs')
+  list(@Query({ schema: recentSchema }) _query: { recent?: boolean }) {
+    return this.runs.listRecent();
+  }
+
+  @Get('runs/:id')
+  get(@Param('id', { schema: idSchema }) id: string) {
+    return this.runs.get(id);
+  }
+
+  @Post('runs/:id/approve')
+  @HttpCode(200)
+  approve(@Param('id', { schema: idSchema }) id: string, @Body({ schema: approveSchema }) body: { note?: string }) {
+    return this.runs.approve(id, body.note);
+  }
+
+  @Post('runs/:id/reject')
+  @HttpCode(200)
+  reject(@Param('id', { schema: idSchema }) id: string, @Body({ schema: rejectSchema }) body: { reason: string }) {
+    return this.runs.reject(id, body.reason);
+  }
+
+  @Post('runs/:id/cancel')
+  @HttpCode(200)
+  cancel(@Param('id', { schema: idSchema }) id: string) {
+    return this.runs.cancel(id);
+  }
+}
