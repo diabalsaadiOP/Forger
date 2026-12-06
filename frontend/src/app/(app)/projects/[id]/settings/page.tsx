@@ -1,0 +1,78 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { Panel } from "@/components/ui/panel";
+import { api } from "@/lib/api";
+import { parseTab, resolveOverrides, SETTINGS_TABS } from "@/lib/settings";
+import { AddSkillForm } from "./add-skill-form";
+import { SettingsTable } from "./settings-table";
+
+async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]/settings">, "params" | "searchParams">) {
+  await connection();
+  const [{ id }, { tab: rawTab }] = await Promise.all([params, searchParams]);
+  const project = (await api.listProjects()).find((p) => p.id === id);
+  if (!project) notFound();
+  const tab = parseTab(rawTab);
+  const meta = SETTINGS_TABS.find((t) => t.key === tab)!;
+  const items = resolveOverrides(await api.listSettings(id, tab));
+  const effective = items.filter((i) => !i.overriddenBy).length;
+
+  return (
+    <div className="flex flex-col gap-[22px]">
+      <div>
+        <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
+          <Link href="/projects">Projects</Link> / {project.name} / <span aria-current="page">Settings</span>
+        </nav>
+        <h1 className="m-0 mt-2 text-[26px] font-semibold">Project settings</h1>
+        <p className="m-0 mt-1.5 text-muted">Team items apply to every project. Project items add to them or override one with the same name.</p>
+      </div>
+
+      <nav aria-label="Settings sections" className="flex flex-wrap gap-1 border-b border-border">
+        {SETTINGS_TABS.map((t) => {
+          const current = t.key === tab;
+          return (
+            <Link
+              key={t.key}
+              href={`/projects/${id}/settings?tab=${t.key}`}
+              aria-current={current ? "page" : undefined}
+              className={`border-b-2 px-3.5 py-2.5 focus-visible:outline-2 focus-visible:outline-accent ${current ? "border-b-accent font-semibold text-text" : "border-b-bg text-muted"}`}
+            >
+              {t.label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="flex flex-col gap-[22px]">
+        {tab === "skills" && (
+          <Panel as="section" aria-labelledby="add-skill" className="flex flex-col gap-3 px-5 py-[18px]">
+            <h2 id="add-skill" className="m-0 text-[15px] font-semibold">
+              Add skills
+            </h2>
+            <AddSkillForm projectId={id} />
+          </Panel>
+        )}
+        <Panel as="section" padded={false} aria-labelledby="list">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-5 py-3.5">
+            <h2 id="list" className="m-0 text-[15px] font-semibold">
+              {meta.noun} in this project · {effective}
+            </h2>
+            <span className="text-[13px] text-muted">
+              {tab === "skills" ? "Agents see names and descriptions; full skills load on demand" : "Team items apply here unless a project item has the same name"}
+            </span>
+          </div>
+          <SettingsTable projectId={id} tab={tab} itemLabel={meta.itemLabel} detailLabel={meta.detailLabel} items={items} />
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+export default function SettingsPage({ params, searchParams }: PageProps<"/projects/[id]/settings">) {
+  return (
+    <Suspense fallback={<div aria-hidden className="h-96 animate-pulse rounded-lg border border-border bg-panel" />}>
+      <Settings params={params} searchParams={searchParams} />
+    </Suspense>
+  );
+}

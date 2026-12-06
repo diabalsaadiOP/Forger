@@ -1,6 +1,6 @@
 import { mockRunApi } from "./mock-runs";
 import { cannedReply } from "../chat-stream";
-import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary } from "./types";
+import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -68,6 +68,49 @@ const roles: RoleSetup[] = [
   { role: "review", label: "4 · Review", models, defaultModelId: "gpt", pinnedSkills: ["ponytail-review", "security-audit"] },
 ];
 
+// Settings rows from docs/design/screens/settings-*.html. Skills are mutable per project for the session;
+// the other tabs are fixed mock rows. shortcut: in-memory module state, replaced by the backend (M2).
+const t = (id: string, name: string, description: string, detail?: string, enabled?: boolean): SettingItem => ({ id, name, description, detail, enabled, scope: "team" });
+const p = (id: string, name: string, description: string, detail?: string, enabled?: boolean): SettingItem => ({ id, name, description, detail, enabled, scope: "project" });
+const seedSettings = (): Record<SettingsTab, SettingItem[]> => ({
+  skills: [
+    t("ponytail", "ponytail", "Smallest complete change; reuse before writing", "Dev", true),
+    t("security-audit", "security-audit", "Audit auth, input handling, secrets, dependencies", "Review", true),
+    p("portal-ui-kit", "portal-ui-kit", "Client portal components and layout rules", "Dev", true),
+    t("nestjs-auth", "nestjs-auth", "Authentication and authorization in NestJS", undefined, true),
+    t("brand-guidelines", "brand-guidelines", "Team brand colors and typography", undefined, false),
+  ],
+  mcp: [
+    t("github", "github", "Repos, branches and pull requests", "HTTP", true),
+    t("postgres", "postgres", "Read-only queries; execute needs approval", "stdio", true),
+    p("figma", "figma", "Design files for the portal", "HTTP", true),
+    p("github-project", "github", "Client portal repo only, narrower token", "HTTP", true),
+  ],
+  personas: [
+    t("enterprise-saas", "Enterprise SaaS", "Formal voice · NestJS conventions · Portal UI kit", "Formal"),
+    t("forger-house", "Forger house style", "Plain voice · Ponytail rules · Dark dev UI", "Plain"),
+    p("portal-voice", "Portal support", "Friendly voice for client-facing copy", "Friendly"),
+  ],
+  roles: [
+    t("architect", "Architect", "Plans the change; you approve before code", "Claude Opus"),
+    t("dev", "Dev", "Writes the change on a branch", "Claude Sonnet"),
+    t("qa", "QA", "Runs tests and checks the UI", "Qwen 3 Coder"),
+    p("review", "Review", "Security and ponytail review, stricter for the portal", "GPT"),
+  ],
+  models: [
+    t("anthropic", "Anthropic", "Shared API key", "Claude Opus, Sonnet"),
+    t("openai", "OpenAI", "Shared API key", "GPT"),
+    t("ollama", "Ollama", "Local endpoint http://localhost:11434", "Qwen 3 Coder"),
+    p("client-key", "Anthropic (client key)", "Client's own key, this project only", "Claude Sonnet"),
+  ],
+});
+const settingsByProject = new Map<string, Record<SettingsTab, SettingItem[]>>();
+const settingsOf = (projectId: string) => {
+  let s = settingsByProject.get(projectId);
+  if (!s) settingsByProject.set(projectId, (s = seedSettings()));
+  return s;
+};
+
 // FORGER_MOCK_EMPTY=1 returns no projects or runs, to exercise the empty state.
 const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
 
@@ -124,5 +167,22 @@ export const mockApi: ForgerApi = {
           ]
         : [],
     } satisfies ChatThread;
+  },
+  async listSettings(projectId, tab) {
+    return structuredClone(settingsOf(projectId)[tab]);
+  },
+  async addSkill(projectId, { gitUrl, scope }) {
+    const name = gitUrl.replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
+    const skills = settingsOf(projectId).skills;
+    if (skills.some((s) => s.scope === scope && s.name === name)) throw new Error(`A ${scope} skill named ${name} already exists.`);
+    const row: SettingItem = { id: `${scope}-${name}`, name, description: `Added from ${gitUrl.replace(/^https:\/\//, "")}`, scope, enabled: true };
+    skills.push(row);
+    return { ...row };
+  },
+  async setSkillEnabled(projectId, skillId, enabled) {
+    const row = settingsOf(projectId).skills.find((s) => s.id === skillId);
+    if (!row) throw new Error(`Unknown skill ${skillId}`);
+    row.enabled = enabled;
+    return { ...row };
   },
 };

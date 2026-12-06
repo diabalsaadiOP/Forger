@@ -130,6 +130,21 @@ export type ChatThread = {
   messages: ChatMessage[];
 };
 
+export type SettingsTab = "skills" | "mcp" | "personas" | "roles" | "models";
+export type Scope = "team" | "project";
+
+/** One row of a settings table. `enabled` is only set where the row can be switched on or off. */
+export type SettingItem = {
+  id: string;
+  name: string;
+  description: string;
+  scope: Scope;
+  detail?: string; // tab-specific column: pinned role, transport, voice, model, provider
+  enabled?: boolean;
+};
+
+export type AddSkillInput = { gitUrl: string; scope: Scope };
+
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
@@ -141,4 +156,7 @@ export interface ForgerApi {
   rejectRun(runId: string, reason: string): Promise<RunDetail>;
   cancelRun(runId: string): Promise<RunDetail>;
   getChat(projectId: string): Promise<ChatThread | null>;
+  listSettings(projectId: string, tab: SettingsTab): Promise<SettingItem[]>;
+  addSkill(projectId: string, input: AddSkillInput): Promise<SettingItem>;
+  setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItem>;
 }

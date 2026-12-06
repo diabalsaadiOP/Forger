@@ -42,4 +42,7 @@ export const httpApi: ForgerApi = {
     if (!res.ok) throw new Error(`GET chat failed: HTTP ${res.status}`);
     return res.json();
   },
+  listSettings: (projectId, tab) => get(`/projects/${encodeURIComponent(projectId)}/settings/${tab}`),
+  addSkill: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/skills`, input),
+  setSkillEnabled: (projectId, skillId, enabled) => post(`/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillId)}`, { enabled }),
 };
