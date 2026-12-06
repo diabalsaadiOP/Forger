@@ -92,6 +92,20 @@ function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
   );
 }
 
+/** A run from the real backend has no plan until the Architect agent exists, but it still waits at the gate: keep it actionable. */
+function NoPlanGate({ run, projectId }: { run: RunDetail; projectId: string }) {
+  // shortcut: no plan is generated yet (Architect agent, M5), approving just moves the run on; remove this when every run has a plan
+  return (
+    <section aria-label="Approval gate" className="flex min-w-0 flex-[999_1_460px] flex-col rounded-lg border border-border bg-panel">
+      <div className="border-b border-border px-5 py-3.5 font-semibold">Waiting for your approval</div>
+      <p className="m-0 px-5 py-4 text-[13px] leading-normal text-text3">
+        No plan has been written for this run yet. You can approve it to move on to Dev, send it back with a reason, or cancel the run.
+      </p>
+      <ApprovalFooter projectId={projectId} runId={run.id} />
+    </section>
+  );
+}
+
 function PlanPanel({ plan, run, projectId }: { plan: RunPlan; run: RunDetail; projectId: string }) {
   return (
     <section aria-label="Architect plan" className="flex min-w-0 flex-[999_1_460px] flex-col rounded-lg border border-border bg-panel">
@@ -240,11 +254,13 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
           <div className="flex-[1_1_220px] md:max-w-[240px]">
             <StageList stages={run.stages} />
           </div>
-          {run.plan && (
+          {run.plan ? (
             <>
               <PlanPanel plan={run.plan} run={run} projectId={id} />
               <ContextAside plan={run.plan} />
             </>
+          ) : (
+            run.status === "waiting" && <NoPlanGate run={run} projectId={id} />
           )}
         </div>
       )}
