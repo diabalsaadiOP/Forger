@@ -7,9 +7,11 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "@/lib/api";
 import { RunForm } from "./run-form";
 
-async function NewRun({ params }: { params: Promise<{ id: string }> }) {
+async function NewRun({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ request?: string | string[] }> }) {
   await connection(); // the mock builds relative timestamps; real data is request-time too
   const { id } = await params;
+  const { request } = await searchParams;
+  const prefill = (Array.isArray(request) ? request[0] : request)?.trim().slice(0, 4000); // prefilled from the chat's "Start a run from this"
   const setup = await api.getRunSetup(id);
   if (!setup) notFound();
   const { project, tools } = setup;
@@ -22,7 +24,7 @@ async function NewRun({ params }: { params: Promise<{ id: string }> }) {
       <h1 className="m-0 text-[26px] font-semibold tracking-[-0.01em]">New run</h1>
 
       <div className="flex flex-wrap items-start gap-6">
-        <RunForm projectId={project.id} personas={setup.personas} roles={setup.roles} />
+        <RunForm projectId={project.id} personas={setup.personas} roles={setup.roles} initialRequest={prefill} />
 
         <aside aria-label="Run context" className="flex flex-[1_1_300px] flex-col gap-3.5">
           <Panel padded={false}>
@@ -80,10 +82,10 @@ async function NewRun({ params }: { params: Promise<{ id: string }> }) {
   );
 }
 
-export default function NewRunPage({ params }: PageProps<"/projects/[id]/runs/new">) {
+export default function NewRunPage({ params, searchParams }: PageProps<"/projects/[id]/runs/new">) {
   return (
     <Suspense fallback={<div aria-hidden className="h-96 animate-pulse rounded-lg border border-border bg-panel" />}>
-      <NewRun params={params} />
+      <NewRun params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -60,10 +60,34 @@ export type RunSetup = {
 
 export type StartRunInput = { request: string; personaId: string; models: Record<RunRole, string> };
 
+export type ToolCall = { name: string; input: string; result: string };
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  speaker?: string; // assistant only, e.g. "Architect · Claude Sonnet"
+  toolCalls?: ToolCall[];
+  sources?: string[];
+};
+
+/** Everything the project chat screen needs: history plus the picker options. */
+export type ChatThread = {
+  project: Project;
+  title: string;
+  roles: { role: RunRole; label: string }[];
+  models: ModelOption[];
+  defaultRole: RunRole;
+  defaultModelId: string;
+  toolsLine: string;
+  messages: ChatMessage[];
+};
+
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
   listRecentRuns(): Promise<RunSummary[]>;
   getRunSetup(projectId: string): Promise<RunSetup | null>;
   startRun(projectId: string, input: StartRunInput): Promise<{ runId: string }>;
+  getChat(projectId: string): Promise<ChatThread | null>;
 }

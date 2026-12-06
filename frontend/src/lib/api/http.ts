@@ -27,4 +27,10 @@ export const httpApi: ForgerApi = {
     return res.json();
   },
   startRun: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/runs`, input),
+  async getChat(projectId) {
+    const res = await fetch(`${API_URL}/api/projects/${encodeURIComponent(projectId)}/chat`, { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`GET chat failed: HTTP ${res.status}`);
+    return res.json();
+  },
 };

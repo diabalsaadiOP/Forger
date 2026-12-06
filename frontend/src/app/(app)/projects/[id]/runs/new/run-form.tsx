@@ -9,7 +9,7 @@ import { startRunAction, type FormState } from "./actions";
 const select = "w-full rounded-[7px] border border-border2 bg-field px-2 py-[7px] text-text";
 const row = "grid grid-cols-[150px_1fr_1fr] items-center gap-3 px-4";
 
-export function RunForm({ projectId, personas, roles }: { projectId: string; personas: Persona[]; roles: RoleSetup[] }) {
+export function RunForm({ projectId, personas, roles, initialRequest }: { projectId: string; personas: Persona[]; roles: RoleSetup[]; initialRequest?: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(startRunAction.bind(null, projectId), {});
 
   return (
@@ -22,7 +22,7 @@ export function RunForm({ projectId, personas, roles }: { projectId: string; per
           id="req"
           name="request"
           rows={5}
-          defaultValue={state.request}
+          defaultValue={state.request ?? initialRequest}
           aria-invalid={state.error ? true : undefined}
           aria-describedby={state.error ? "req-error req-help" : "req-help"}
           className={`resize-y rounded-[10px] border bg-panel p-3.5 leading-normal text-text ${state.error ? "border-bad" : "border-border2"}`}

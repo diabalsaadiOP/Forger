@@ -1,4 +1,5 @@
-import type { ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary } from "./types";
+import { cannedReply } from "../chat-stream";
+import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -101,5 +102,25 @@ export const mockApi: ForgerApi = {
   async startRun() {
     // shortcut: fake id, the run screen and real POST /projects/:id/runs land with the pipeline (M5)
     return { runId: "run-143" };
+  },
+  async getChat(projectId) {
+    const project = (empty() ? [] : projects()).find((p) => p.id === projectId);
+    if (!project) return null;
+    const history = project.id === "client-portal";
+    return {
+      project,
+      title: history ? "How is session expiry handled?" : "New chat",
+      roles: roles.map((r) => ({ role: r.role, label: r.label.replace(/^\d · /, "") })),
+      models,
+      defaultRole: "architect",
+      defaultModelId: "claude-sonnet",
+      toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
+      messages: history
+        ? [
+            { id: "m1", role: "user", text: "How is session expiry handled today, and did any other project solve idle timeouts already?" },
+            { id: "m2", role: "assistant", speaker: "Architect · Claude Sonnet", ...cannedReply },
+          ]
+        : [],
+    } satisfies ChatThread;
   },
 };
