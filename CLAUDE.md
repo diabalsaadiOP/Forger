@@ -12,6 +12,7 @@ This file tells you how to approach development here: which installed skill (in 
 ## Project layout
 
 - `frontend/`: Next.js 16 (App Router, TypeScript, Tailwind v4). Read `frontend/AGENTS.md` first: this Next.js version differs from training data.
+- `docs/`: `mvp-plan.md` says what to build; `design/` says how it looks (screen mockups in dark and light, `tokens.css`, component spec). Read `docs/design/README.md` before any UI work.
 - `backend/`: NestJS 12 (ESM, Swagger at `/api/docs`, Vitest). Its own `backend/CLAUDE.md` and `backend/.claude/skills/nestjs*` apply there.
 - Skills live in `.claude/skills/`, installed by `scripts/setup-claude.sh` (re-run to update; it also writes `.claude/settings.json`, `.claude/agents/` and `.mcp.json` from `scripts/claude-config/`, so edit them there). Don't hand-edit them; changes are overwritten.
 
@@ -95,8 +96,9 @@ After every set of code changes, and after each commit or merge, run `node .gitn
 ## Domain skills (use when the task matches)
 
 **Frontend and UI**
+- `docs/design/`: **the UI spec, first for any screen.** Match its mockups and use its tokens; never invent colors, spacing or fonts. The skills below fill gaps it doesn't cover.
 - `modern-web-guidance`: **first** for any HTML, CSS or client-side JS. Web APIs change fast and training data holds outdated patterns.
-- `frontend-design`: aesthetic direction, so the UI doesn't look like a template.
+- `frontend-design`: aesthetic direction for screens the design spec doesn't cover yet.
 - `ui-ux-pro-max`: palettes, font pairings, UX rules and stack-specific UI.
 - `ui-styling`: shadcn/ui and Tailwind. `design-system`: tokens and component specs.
 - `apple-design`: reviewing a design against Apple's Human Interface Guidelines and accessibility, or for mobile and desktop apps.

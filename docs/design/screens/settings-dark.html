@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forger · Project settings (dark)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</head>
+<body>
+<div style="--bg: #0A0B0D; --bg2: #0E1013; --panel: #111317; --panel2: #15181D; --field: #16191E; --active: #1A1D23; --divider: #1E2227; --border: #23272E; --border2: #2E333B; --avatar: #2A2F37; --faint: #4B525C; --text: #ECEEF1; --text2: #D5D9DF; --text3: #C9CED6; --muted: #9BA3AF; --accent: #FF7A45; --onaccent: #0A0B0D; --accenttext: #FFB08F; --accentbg: #2A1810; --warn: #FBBF24; --good: #4ADE80; --info: #60A5FA; --infotext: #93C5FD; --bad: #F87171; color-scheme: dark; min-height: 900px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap">
+  <nav aria-label="Main" style="flex: 1 1 232px; max-width: 232px; min-width: 200px; background: var(--bg2); border-right: 1px solid var(--border); padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px">
+      <div style="width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--onaccent); font-weight: 700; display: flex; align-items: center; justify-content: center">F</div>
+      <span style="font-weight: 600; font-size: 15px">Forger</span>
+    </div>
+    <a href="projects-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Projects</a>
+    <a href="chat-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Chat</a>
+    <a href="settings-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; background: var(--active); color: var(--text); font-weight: 500">Settings</a>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box">
+    <div style="max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px">
+      <div>
+        <div style="color: var(--muted); font-size: 13px"><a href="projects-dark.html" style="text-decoration: none; color: var(--muted)">Projects</a> / Client portal / Settings</div>
+        <h1 style="margin: 8px 0 0; font-size: 26px; font-weight: 600">Project settings</h1>
+        <p style="margin: 6px 0 0; color: var(--muted)">Team items apply to every project. Project items add to them or override one with the same name.</p>
+      </div>
+
+      <div role="tablist" aria-label="Settings sections" style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border)">
+        <button role="tab" aria-selected="true" style="background: transparent; border: 0; border-bottom: 2px solid var(--accent); color: var(--text); font: inherit; font-weight: 600; padding: 10px 14px">Skills</button>
+        <button role="tab" aria-selected="false" style="background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; padding: 10px 14px">MCP servers</button>
+        <button role="tab" aria-selected="false" style="background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; padding: 10px 14px">Personas</button>
+        <button role="tab" aria-selected="false" style="background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; padding: 10px 14px">Role presets</button>
+        <button role="tab" aria-selected="false" style="background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; padding: 10px 14px">Models and keys</button>
+      </div>
+
+      <section aria-label="Add a skill" style="background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 600">Add skills</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+          <label style="flex: 999 1 320px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted)">Git URL or upload a .zip with SKILL.md folders
+            <input value="https://github.com/cloudflare/security-audit-skill" style="background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; color: var(--text); font-family: 'JetBrains Mono', monospace; font-size: 12.5px">
+          </label>
+          <label style="flex: 1 1 160px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted)">Scope
+            <select style="background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; color: var(--text); font: inherit"><option>This project</option><option>Whole team</option></select>
+          </label>
+          <button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--onaccent); font: inherit; font-weight: 600">Add</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="skills" style="background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden">
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+          <h2 id="skills" style="margin: 0; font-size: 15px; font-weight: 600">Skills in this project · 14</h2>
+          <span style="color: var(--muted); font-size: 13px">Agents see names and descriptions; full skills load on demand</span>
+        </div>
+        <div style="overflow-x: auto">
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px; min-width: 680px">
+            <thead><tr style="color: var(--muted); text-align: left"><th style="padding: 10px 20px; font-weight: 500">Skill</th><th style="padding: 10px; font-weight: 500">Description</th><th style="padding: 10px; font-weight: 500">Scope</th><th style="padding: 10px; font-weight: 500">Pinned to</th><th style="padding: 10px 20px; font-weight: 500">On</th></tr></thead>
+            <tbody>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px; font-family: 'JetBrains Mono', monospace">ponytail</td><td style="padding: 12px 10px; color: var(--text3)">Smallest complete change; reuse before writing</td><td style="padding: 12px 10px"><span style="font-size: 12px; color: var(--infotext); background: rgba(96,165,250,0.1); border-radius: 999px; padding: 3px 9px">Team</span></td><td style="padding: 12px 10px; color: var(--text3)">Dev</td><td style="padding: 12px 20px"><input type="checkbox" checked aria-label="ponytail enabled" style="accent-color: var(--accent); width: 16px; height: 16px"></td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px; font-family: 'JetBrains Mono', monospace">security-audit</td><td style="padding: 12px 10px; color: var(--text3)">Audit auth, input handling, secrets, dependencies</td><td style="padding: 12px 10px"><span style="font-size: 12px; color: var(--infotext); background: rgba(96,165,250,0.1); border-radius: 999px; padding: 3px 9px">Team</span></td><td style="padding: 12px 10px; color: var(--text3)">Review</td><td style="padding: 12px 20px"><input type="checkbox" checked aria-label="security-audit enabled" style="accent-color: var(--accent); width: 16px; height: 16px"></td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px; font-family: 'JetBrains Mono', monospace">portal-ui-kit</td><td style="padding: 12px 10px; color: var(--text3)">Client portal components and layout rules</td><td style="padding: 12px 10px"><span style="font-size: 12px; color: var(--accenttext); background: rgba(255,122,69,0.1); border-radius: 999px; padding: 3px 9px">Project</span></td><td style="padding: 12px 10px; color: var(--text3)">Dev</td><td style="padding: 12px 20px"><input type="checkbox" checked aria-label="portal-ui-kit enabled" style="accent-color: var(--accent); width: 16px; height: 16px"></td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px; font-family: 'JetBrains Mono', monospace">nestjs-auth</td><td style="padding: 12px 10px; color: var(--text3)">Authentication and authorization in NestJS</td><td style="padding: 12px 10px"><span style="font-size: 12px; color: var(--infotext); background: rgba(96,165,250,0.1); border-radius: 999px; padding: 3px 9px">Team</span></td><td style="padding: 12px 10px; color: var(--muted)">—</td><td style="padding: 12px 20px"><input type="checkbox" checked aria-label="nestjs-auth enabled" style="accent-color: var(--accent); width: 16px; height: 16px"></td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px; font-family: 'JetBrains Mono', monospace">brand-guidelines</td><td style="padding: 12px 10px; color: var(--text3)">Team brand colors and typography</td><td style="padding: 12px 10px"><span style="font-size: 12px; color: var(--infotext); background: rgba(96,165,250,0.1); border-radius: 999px; padding: 3px 9px">Team</span></td><td style="padding: 12px 10px; color: var(--muted)">—</td><td style="padding: 12px 20px"><input type="checkbox" aria-label="brand-guidelines enabled" style="accent-color: var(--accent); width: 16px; height: 16px"></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,61 @@
+/* Forger design tokens. Dark is the default; light applies with data-theme="light" on <html>. */
+:root {
+  --bg: #0A0B0D;
+  --bg2: #0E1013;
+  --panel: #111317;
+  --panel2: #15181D;
+  --field: #16191E;
+  --active: #1A1D23;
+  --divider: #1E2227;
+  --border: #23272E;
+  --border2: #2E333B;
+  --avatar: #2A2F37;
+  --faint: #4B525C;
+  --text: #ECEEF1;
+  --text2: #D5D9DF;
+  --text3: #C9CED6;
+  --muted: #9BA3AF;
+  --accent: #FF7A45;
+  --onaccent: #0A0B0D;
+  --accenttext: #FFB08F;
+  --accentbg: #2A1810;
+  --warn: #FBBF24;
+  --good: #4ADE80;
+  --info: #60A5FA;
+  --infotext: #93C5FD;
+  --bad: #F87171;
+  color-scheme: dark;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-sm: 6px;   /* chips, tags */
+  --radius-md: 8px;   /* buttons, inputs */
+  --radius-lg: 12px;  /* cards, panels */
+}
+
+[data-theme="light"] {
+  --bg: #F7F7F8;
+  --bg2: #F1F2F4;
+  --panel: #FFFFFF;
+  --panel2: #F1F2F4;
+  --field: #FFFFFF;
+  --active: #E7E9EC;
+  --divider: #EEF0F2;
+  --border: #E3E5E8;
+  --border2: #D3D7DC;
+  --avatar: #E3E5E8;
+  --faint: #A3AAB3;
+  --text: #111317;
+  --text2: #2B3038;
+  --text3: #3A404A;
+  --muted: #5E6672;
+  --accent: #C2410C;
+  --onaccent: #FFFFFF;
+  --accenttext: #9A3412;
+  --accentbg: #FFEDE5;
+  --warn: #A16207;
+  --good: #15803D;
+  --info: #1D4ED8;
+  --infotext: #1E40AF;
+  --bad: #B91C1C;
+  color-scheme: light;
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forger · Project chat (dark)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</head>
+<body>
+<div style="--bg: #0A0B0D; --bg2: #0E1013; --panel: #111317; --panel2: #15181D; --field: #16191E; --active: #1A1D23; --divider: #1E2227; --border: #23272E; --border2: #2E333B; --avatar: #2A2F37; --faint: #4B525C; --text: #ECEEF1; --text2: #D5D9DF; --text3: #C9CED6; --muted: #9BA3AF; --accent: #FF7A45; --onaccent: #0A0B0D; --accenttext: #FFB08F; --accentbg: #2A1810; --warn: #FBBF24; --good: #4ADE80; --info: #60A5FA; --infotext: #93C5FD; --bad: #F87171; color-scheme: dark; min-height: 900px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap">
+  <nav aria-label="Main" style="flex: 1 1 232px; max-width: 232px; min-width: 200px; background: var(--bg2); border-right: 1px solid var(--border); padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px">
+      <div style="width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--onaccent); font-weight: 700; display: flex; align-items: center; justify-content: center">F</div>
+      <span style="font-weight: 600; font-size: 15px">Forger</span>
+    </div>
+    <a href="projects-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Projects</a>
+    <a href="chat-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; background: var(--active); color: var(--text); font-weight: 500">Chat</a>
+    <a href="settings-dark.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Settings</a>
+    <div style="margin-top: 18px; padding: 0 10px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em">Client portal chats</div>
+    <a href="chat-dark.html" style="text-decoration: none; display: block; padding: 8px 10px; border-radius: 7px; background: var(--panel2); color: var(--text); font-size: 13px">How is session expiry handled?</a>
+    <a href="chat-dark.html" style="text-decoration: none; display: block; padding: 8px 10px; border-radius: 7px; color: var(--muted); font-size: 13px">Draft release notes v2.4</a>
+    <a href="chat-dark.html" style="text-decoration: none; display: block; padding: 8px 10px; border-radius: 7px; color: var(--muted); font-size: 13px">Review the invoices table</a>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; min-height: 900px">
+    <header style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; padding: 16px 32px; border-bottom: 1px solid var(--border)">
+      <div>
+        <div style="color: var(--muted); font-size: 12.5px">Client portal</div>
+        <h1 style="margin: 2px 0 0; font-size: 17px; font-weight: 600">How is session expiry handled?</h1>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px">
+        <label style="display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px">Role
+          <select style="background: var(--panel); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>Architect</option><option>Dev</option><option>QA</option><option>Review</option></select>
+        </label>
+        <label style="display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px">Model
+          <select style="background: var(--panel); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>Claude Sonnet · Anthropic</option><option>Qwen 3 Coder · Ollama</option><option>Gemini · Google</option></select>
+        </label>
+        <span style="display: flex; align-items: center; font-size: 12.5px; color: var(--text3); border: 1px solid var(--border2); border-radius: 7px; padding: 0 10px">Persona · Enterprise SaaS</span>
+      </div>
+    </header>
+
+    <div style="flex-grow: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 22px; max-width: 860px; width: 100%; box-sizing: border-box; margin: 0 auto">
+      <div style="align-self: flex-end; max-width: 80%; background: var(--active); border: 1px solid var(--border2); border-radius: 12px 12px 4px 12px; padding: 12px 16px; line-height: 1.55">How is session expiry handled today, and did any other project solve idle timeouts already?</div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px"><span style="width: 22px; height: 22px; border-radius: 6px; background: var(--accentbg); color: var(--accent); font-weight: 700; font-size: 11px; display: flex; align-items: center; justify-content: center">A</span>Architect · Claude Sonnet</div>
+        <details style="background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 10px 14px; font-size: 13px">
+          <summary style="cursor: pointer; color: var(--text3)">3 tool calls · <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">code_context</span>, <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">graph_search</span>, <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">load_skill</span></summary>
+        </details>
+        <div style="line-height: 1.65; color: var(--text2); display: flex; flex-direction: column; gap: 10px">
+          <p style="margin: 0">Sessions expire after a fixed 8 hours, set in <span style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--accenttext)">SessionService.create</span>. There is no idle timeout: activity doesn't extend or end a session.</p>
+          <p style="margin: 0">One accepted run in another project solved this. HR app, run 97, added a 30-minute idle timeout with a sliding refresh (decision ADR-019). Its guard and config would carry over with two changes.</p>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <span style="font-size: 12px; color: var(--text3); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 9px">Source · src/auth/session.service.ts:42</span>
+          <span style="font-size: 12px; color: var(--text3); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 9px">Source · HR app ADR-019</span>
+        </div>
+        <div><a href="new-run-dark.html" style="text-decoration: none; display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--accent); color: var(--accent); font-size: 13px; font-weight: 500">Start a run from this</a></div>
+      </div>
+    </div>
+
+    <form style="padding: 0 32px 28px; max-width: 860px; width: 100%; box-sizing: border-box; margin: 0 auto">
+      <div style="background: var(--panel); border: 1px solid var(--border2); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+        <label for="msg" style="position: absolute; left: -9999px">Message</label>
+        <textarea id="msg" rows="2" placeholder="Ask about the code, past decisions, or start planning a change" style="background: transparent; border: 0; outline: none; resize: none; color: var(--text); font: inherit; line-height: 1.5"></textarea>
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span style="color: var(--muted); font-size: 12px">14 skills · 3 MCP servers available</span>
+          <button style="height: 34px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--onaccent); font: inherit; font-weight: 600">Send</button>
+        </div>
+      </div>
+    </form>
+  </main>
+</div>
+</body>
+</html>

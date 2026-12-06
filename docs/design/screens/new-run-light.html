@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forger · New run (light)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</head>
+<body>
+<div style="--bg: #F7F7F8; --bg2: #F1F2F4; --panel: #FFFFFF; --panel2: #F1F2F4; --field: #FFFFFF; --active: #E7E9EC; --divider: #EEF0F2; --border: #E3E5E8; --border2: #D3D7DC; --avatar: #E3E5E8; --faint: #A3AAB3; --text: #111317; --text2: #2B3038; --text3: #3A404A; --muted: #5E6672; --accent: #C2410C; --onaccent: #FFFFFF; --accenttext: #9A3412; --accentbg: #FFEDE5; --warn: #A16207; --good: #15803D; --info: #1D4ED8; --infotext: #1E40AF; --bad: #B91C1C; color-scheme: light; min-height: 900px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap">
+  <nav aria-label="Main" style="flex: 1 1 232px; max-width: 232px; min-width: 200px; background: var(--bg2); border-right: 1px solid var(--border); padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px">
+      <div style="width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--onaccent); font-weight: 700; display: flex; align-items: center; justify-content: center">F</div>
+      <span style="font-weight: 600; font-size: 15px">Forger</span>
+    </div>
+    <a href="projects-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; background: var(--active); color: var(--text); font-weight: 500">Projects</a>
+    <a href="chat-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Chat</a>
+    <a href="settings-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Settings</a>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box">
+    <div style="max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+      <div style="color: var(--muted); font-size: 13px"><a href="projects-light.html" style="text-decoration: none; color: var(--muted)">Projects</a> / Client portal / New run</div>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">New run</h1>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+        <form style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <label for="req" style="font-weight: 600">Feature request</label>
+            <textarea id="req" rows="5" style="background: var(--panel); border: 1px solid var(--border2); border-radius: 10px; color: var(--text); font: inherit; padding: 14px; resize: vertical; line-height: 1.5">Add SSO login with Google for client admins. Keep email and password as a fallback. Admins can enforce SSO per organization.</textarea>
+            <span style="color: var(--muted); font-size: 12.5px">The architect turns this into a plan. You approve the plan before any code is written.</span>
+          </div>
+
+          <fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px">
+            <legend style="font-weight: 600; margin-bottom: 10px">Persona</legend>
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px">
+              <label style="display: flex; gap: 10px; background: rgba(255,122,69,0.08); border: 1px solid var(--accent); border-radius: 10px; padding: 14px; cursor: pointer">
+                <input type="radio" name="persona" checked style="accent-color: var(--accent); margin-top: 2px">
+                <span><span style="display: block; font-weight: 600">Enterprise SaaS</span><span style="display: block; color: var(--muted); font-size: 12.5px; margin-top: 3px">Formal voice · NestJS conventions · Portal UI kit</span></span>
+              </label>
+              <label style="display: flex; gap: 10px; background: var(--panel); border: 1px solid var(--border2); border-radius: 10px; padding: 14px; cursor: pointer">
+                <input type="radio" name="persona" style="accent-color: var(--accent); margin-top: 2px">
+                <span><span style="display: block; font-weight: 600">Forger house style</span><span style="display: block; color: var(--muted); font-size: 12.5px; margin-top: 3px">Plain voice · Ponytail rules · Dark dev UI</span></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset style="border: 0; padding: 0; margin: 0">
+            <legend style="font-weight: 600; margin-bottom: 10px">Pipeline</legend>
+            <div style="background: var(--panel); border: 1px solid var(--border); border-radius: 10px">
+              <div style="display: grid; grid-template-columns: 150px 1fr 1fr; gap: 12px; padding: 10px 16px; color: var(--muted); font-size: 12.5px; border-bottom: 1px solid var(--border)"><span>Role</span><span>Model</span><span>Pinned skills</span></div>
+              <div style="display: grid; grid-template-columns: 150px 1fr 1fr; gap: 12px; padding: 12px 16px; align-items: center; border-bottom: 1px solid var(--divider)">
+                <span style="font-weight: 500">1 · Architect</span>
+                <select aria-label="Architect model" style="background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>Claude Opus · Anthropic</option></select>
+                <span style="color: var(--text3); font-family: 'JetBrains Mono', monospace; font-size: 12px">gitnexus-plan, doc-coauthoring</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; padding: 9px 16px; color: var(--warn); font-size: 12.5px; border-bottom: 1px solid var(--divider); background: rgba(251,191,36,0.04)">◆ Approval gate: you approve the plan</div>
+              <div style="display: grid; grid-template-columns: 150px 1fr 1fr; gap: 12px; padding: 12px 16px; align-items: center; border-bottom: 1px solid var(--divider)">
+                <span style="font-weight: 500">2 · Dev</span>
+                <select aria-label="Dev model" style="background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>Claude Sonnet · Anthropic</option></select>
+                <span style="color: var(--text3); font-family: 'JetBrains Mono', monospace; font-size: 12px">ponytail, nestjs-auth</span>
+              </div>
+              <div style="display: grid; grid-template-columns: 150px 1fr 1fr; gap: 12px; padding: 12px 16px; align-items: center; border-bottom: 1px solid var(--divider)">
+                <span style="font-weight: 500">3 · QA</span>
+                <select aria-label="QA model" style="background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>Qwen 3 Coder · Ollama</option></select>
+                <span style="color: var(--text3); font-family: 'JetBrains Mono', monospace; font-size: 12px">webapp-testing, nestjs-testing</span>
+              </div>
+              <div style="display: grid; grid-template-columns: 150px 1fr 1fr; gap: 12px; padding: 12px 16px; align-items: center">
+                <span style="font-weight: 500">4 · Review</span>
+                <select aria-label="Review model" style="background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 8px; font: inherit"><option>GPT · OpenAI</option></select>
+                <span style="color: var(--text3); font-family: 'JetBrains Mono', monospace; font-size: 12px">ponytail-review, security-audit</span>
+              </div>
+            </div>
+          </fieldset>
+
+          <div style="display: flex; gap: 10px; align-items: center">
+            <a href="run-approval-light.html" style="text-decoration: none; display: inline-flex; align-items: center; height: 42px; padding: 0 20px; border-radius: 8px; background: var(--accent); color: var(--onaccent); font-weight: 600">Start run</a>
+            <a href="projects-light.html" style="text-decoration: none; display: inline-flex; align-items: center; height: 42px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border2); color: var(--text)">Cancel</a>
+          </div>
+        </form>
+
+        <aside aria-label="Run context" style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 14px">
+          <section style="background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px">
+            <h2 style="margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em">Repository</h2>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px">optimum/client-portal</div>
+            <div style="color: var(--muted); font-size: 12.5px; margin-top: 6px">Base <span style="font-family: 'JetBrains Mono', monospace; color: var(--text3)">main</span> · output to <span style="font-family: 'JetBrains Mono', monospace; color: var(--text3)">forger/run-142</span></div>
+          </section>
+          <section style="background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px">
+            <h2 style="margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em">Tools in this run</h2>
+            <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+              <li style="display: flex; justify-content: space-between"><span>Skills</span><span style="color: var(--muted)">14 · 9 team, 5 project</span></li>
+              <li style="display: flex; justify-content: space-between"><span>MCP servers</span><span style="color: var(--muted)">github, postgres, figma</span></li>
+              <li style="display: flex; justify-content: space-between"><span>Needs approval</span><span style="color: var(--warn)">postgres.execute</span></li>
+            </ul>
+          </section>
+          <section style="background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px">
+            <h2 style="margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em">From the knowledge graph</h2>
+            <p style="margin: 0 0 10px; color: var(--text3); font-size: 13px; line-height: 1.5">Similar accepted runs the factory will pass to the architect:</p>
+            <ul style="margin: 0; padding-left: 18px; color: var(--text3); font-size: 13px; line-height: 1.7">
+              <li>Billing service · “Add SAML login” (ADR-012)</li>
+              <li>HR app · “Session timeout policy”</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

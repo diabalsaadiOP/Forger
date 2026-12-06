@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forger · Projects (light)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</head>
+<body>
+<div style="--bg: #F7F7F8; --bg2: #F1F2F4; --panel: #FFFFFF; --panel2: #F1F2F4; --field: #FFFFFF; --active: #E7E9EC; --divider: #EEF0F2; --border: #E3E5E8; --border2: #D3D7DC; --avatar: #E3E5E8; --faint: #A3AAB3; --text: #111317; --text2: #2B3038; --text3: #3A404A; --muted: #5E6672; --accent: #C2410C; --onaccent: #FFFFFF; --accenttext: #9A3412; --accentbg: #FFEDE5; --warn: #A16207; --good: #15803D; --info: #1D4ED8; --infotext: #1E40AF; --bad: #B91C1C; color-scheme: light; min-height: 900px; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap">
+  <nav aria-label="Main" style="flex: 1 1 232px; max-width: 232px; min-width: 200px; background: var(--bg2); border-right: 1px solid var(--border); padding: 20px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px">
+      <div style="width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--onaccent); font-weight: 700; display: flex; align-items: center; justify-content: center">F</div>
+      <span style="font-weight: 600; font-size: 15px">Forger</span>
+    </div>
+    <button style="display: flex; justify-content: space-between; align-items: center; background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 9px 10px; font: inherit; margin-bottom: 14px">Optimum Partners <span style="color: var(--muted)">▾</span></button>
+    <a href="projects-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; background: var(--active); color: var(--text); font-weight: 500">Projects</a>
+    <a href="chat-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Chat</a>
+    <a href="settings-light.html" style="text-decoration: none; display: block; padding: 9px 10px; border-radius: 7px; color: var(--muted)">Settings</a>
+    <div style="flex-grow: 1"></div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-top: 1px solid var(--border)">
+      <div style="width: 28px; height: 28px; border-radius: 50%; background: var(--avatar); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">DA</div>
+      <div><div style="font-weight: 500">Diab Al Sadi</div><div style="color: var(--muted); font-size: 12px">Owner</div></div>
+    </div>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box">
+    <div style="max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+      <header style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-end">
+        <div>
+          <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">Projects</h1>
+          <p style="margin: 6px 0 0; color: var(--muted)">Every project links one repo. Runs take a feature request to a reviewed branch.</p>
+        </div>
+        <div style="display: flex; gap: 10px">
+          <label style="display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; height: 38px; color: var(--muted)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+            <input placeholder="Search projects" aria-label="Search projects" style="background: transparent; border: 0; outline: none; color: var(--text); font: inherit; width: 180px">
+          </label>
+          <button style="height: 38px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--onaccent); font: inherit; font-weight: 600">New project</button>
+        </div>
+      </header>
+
+      <section aria-label="Projects" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px">
+        <a href="new-run-light.html" style="text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px">
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span style="font-size: 16px; font-weight: 600">Client portal</span>
+            <span style="font-size: 12px; color: var(--warn); background: rgba(251,191,36,0.1); border-radius: 999px; padding: 3px 9px">1 waiting for approval</span>
+          </div>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted)">github.com/optimum/client-portal</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">Persona · Enterprise SaaS</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">14 skills</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">3 MCP</span>
+          </div>
+          <div style="border-top: 1px solid var(--divider); padding-top: 12px; display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px"><span>Last run: Add SSO login</span><span>12 min ago</span></div>
+        </a>
+        <a href="new-run-light.html" style="text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px">
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span style="font-size: 16px; font-weight: 600">Billing service</span>
+            <span style="font-size: 12px; color: var(--info); background: rgba(96,165,250,0.1); border-radius: 999px; padding: 3px 9px">Running · QA</span>
+          </div>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted)">github.com/optimum/billing</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">Persona · Fintech API</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">9 skills</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">2 MCP</span>
+          </div>
+          <div style="border-top: 1px solid var(--divider); padding-top: 12px; display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px"><span>Last run: Retry failed webhooks</span><span>3 min ago</span></div>
+        </a>
+        <a href="new-run-light.html" style="text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px">
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span style="font-size: 16px; font-weight: 600">Forger</span>
+            <span style="font-size: 12px; color: var(--good); background: rgba(74,222,128,0.1); border-radius: 999px; padding: 3px 9px">Idle</span>
+          </div>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted)">github.com/diabalsaadiOP/Forger</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">Persona · Forger house style</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">22 skills</span>
+            <span style="border: 1px solid var(--border2); border-radius: 6px; padding: 3px 8px; color: var(--text3)">2 MCP</span>
+          </div>
+          <div style="border-top: 1px solid var(--divider); padding-top: 12px; display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px"><span>Last run: Health check endpoint</span><span>2 days ago</span></div>
+        </a>
+      </section>
+
+      <section aria-labelledby="recent" style="background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden">
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--border)">
+          <h2 id="recent" style="margin: 0; font-size: 15px; font-weight: 600">Recent runs</h2>
+          <a href="new-run-light.html" style="text-decoration: none; color: var(--accent); font-weight: 500">New run →</a>
+        </div>
+        <div style="overflow-x: auto">
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px; min-width: 640px">
+            <thead><tr style="color: var(--muted); text-align: left"><th style="padding: 10px 20px; font-weight: 500">Request</th><th style="padding: 10px; font-weight: 500">Project</th><th style="padding: 10px; font-weight: 500">Stage</th><th style="padding: 10px; font-weight: 500">Branch</th><th style="padding: 10px 20px; font-weight: 500">Started</th></tr></thead>
+            <tbody>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px"><a style="color: inherit; text-decoration: none" href="run-approval-light.html">Add SSO login with Google</a></td><td style="padding: 12px 10px; color: var(--text3)">Client portal</td><td style="padding: 12px 10px; color: var(--warn)">● Approval gate</td><td style="padding: 12px 10px; font-family: 'JetBrains Mono', monospace; color: var(--muted)">forger/run-142</td><td style="padding: 12px 20px; color: var(--muted)">12 min ago</td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px"><a style="color: inherit; text-decoration: none" href="run-approval-light.html">Retry failed webhooks with backoff</a></td><td style="padding: 12px 10px; color: var(--text3)">Billing service</td><td style="padding: 12px 10px; color: var(--info)">● QA</td><td style="padding: 12px 10px; font-family: 'JetBrains Mono', monospace; color: var(--muted)">forger/run-141</td><td style="padding: 12px 20px; color: var(--muted)">3 min ago</td></tr>
+              <tr style="border-top: 1px solid var(--divider)"><td style="padding: 12px 20px"><a style="color: inherit; text-decoration: none" href="run-complete-light.html">Export invoices as CSV</a></td><td style="padding: 12px 10px; color: var(--text3)">Billing service</td><td style="padding: 12px 10px; color: var(--good)">● Done</td><td style="padding: 12px 10px; font-family: 'JetBrains Mono', monospace; color: var(--muted)">forger/run-139</td><td style="padding: 12px 20px; color: var(--muted)">Yesterday</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>
