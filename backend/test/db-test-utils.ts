@@ -60,11 +60,15 @@ export async function createTestDatabase(service: string, schema: Record<string,
   assertTestSchemaName(schemaName);
 
   // One Client, not a Pool: session state (search_path) must stay on one connection.
-  const client = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10_000 });
+  // Use Neon's direct endpoint, never the pooler: the pooler shares server connections between clients, so a
+  // session-level SET search_path leaks to other users of the pool (it left every pooled connection pointing at
+  // a dropped test schema, which broke queries on `public`).
+  const client = new Client({ connectionString: env.DATABASE_URL.replace('-pooler', ''), connectionTimeoutMillis: 10_000 });
   await client.connect();
   const teardown = async () => {
     try {
       assertTestSchemaName(schemaName);
+      await client.query('RESET search_path');
       await client.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
     } finally {
       await client.end();
