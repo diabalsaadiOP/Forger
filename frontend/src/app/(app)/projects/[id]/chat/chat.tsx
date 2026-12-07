@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { RichText } from "@/components/ui/rich-text";
 import type { ChatMessage, ChatThread, RunRole } from "@/lib/api/types";
+import { ChatRequestError, streamChat } from "@/lib/chat-live";
 import { cannedReply, pause, streamText } from "@/lib/chat-stream";
 import { stashRunRequest } from "@/lib/run-handoff";
 
 const MAX_MESSAGE = 4000;
+type LiveMessage = ChatMessage & { failed?: string }; // failed: why the reply broke off
 const select = "rounded-[7px] border border-border2 bg-panel px-2 py-[7px] text-text";
 const mono = "font-mono text-xs";
 
@@ -39,7 +41,7 @@ function ToolCalls({ calls }: { calls: NonNullable<ChatMessage["toolCalls"]> }) 
   );
 }
 
-function Assistant({ message, runRequest, projectId, streaming }: { message: ChatMessage; runRequest?: string; projectId: string; streaming: boolean }) {
+function Assistant({ message, runRequest, projectId, streaming, onRetry }: { message: LiveMessage; runRequest?: string; projectId: string; streaming: boolean; onRetry?: () => void }) {
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2 text-[12.5px] text-muted">
@@ -57,6 +59,16 @@ function Assistant({ message, runRequest, projectId, streaming }: { message: Cha
           </p>
         ))}
       </div>
+      {message.failed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-bad bg-bad/10 px-3.5 py-2.5 text-[13px] text-bad">
+          <span>Reply failed: {message.failed}</span>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="rounded-[7px] border border-bad px-2.5 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {message.sources && message.sources.length > 0 && (
         <ul aria-label="Sources" className="m-0 flex list-none flex-wrap gap-2 p-0">
           {message.sources.map((s) => (
@@ -81,8 +93,10 @@ function Assistant({ message, runRequest, projectId, streaming }: { message: Cha
   );
 }
 
-export function Chat({ thread }: { thread: ChatThread }) {
-  const [messages, setMessages] = useState<ChatMessage[]>(thread.messages);
+export function Chat({ thread, live }: { thread: ChatThread; live?: { apiUrl: string } }) {
+  const [messages, setMessages] = useState<LiveMessage[]>(thread.messages);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const controller = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [role, setRole] = useState<RunRole>(thread.defaultRole);
@@ -96,6 +110,7 @@ export function Chat({ thread }: { thread: ChatThread }) {
     alive.current = true;
     return () => {
       alive.current = false;
+      controller.current?.abort(); // leaving the page stops the request
     };
   }, []);
 
@@ -105,15 +120,7 @@ export function Chat({ thread }: { thread: ChatThread }) {
 
   const canSend = draft.trim().length > 0 && !streaming;
 
-  async function send() {
-    const text = draft.trim();
-    if (!text || streaming) return;
-    touched.current = true;
-    const speaker = `${thread.roles.find((r) => r.role === role)?.label} · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`;
-    const id = ++counter.current;
-    setDraft("");
-    setStreaming(true);
-    setMessages((m) => [...m, { id: `u${id}`, role: "user", text }]);
+  async function sendMock(text: string, speaker: string, id: number) {
     try {
       await pause(500); // model "thinking" before the first token
       if (!alive.current) return;
@@ -127,6 +134,66 @@ export function Chat({ thread }: { thread: ChatThread }) {
     } finally {
       if (alive.current) setStreaming(false);
     }
+  }
+
+  async function sendLive(text: string, speaker: string, id: number, apiUrl: string) {
+    const replyId = `a${id}`;
+    const patch = (fn: (m: LiveMessage) => LiveMessage) =>
+      setMessages((all) => {
+        if (!all.some((x) => x.id === replyId)) return [...all, fn({ id: replyId, role: "assistant", text: "", speaker })];
+        return all.map((x) => (x.id === replyId ? fn(x) : x));
+      });
+    const ctl = new AbortController();
+    controller.current = ctl;
+    let finished = false;
+    try {
+      for await (const e of streamChat({ apiUrl, projectId: thread.project.id, body: { role, modelId, text }, signal: ctl.signal })) {
+        if (!alive.current) return;
+        if (e.type === "token") patch((m) => ({ ...m, text: m.text + e.text }));
+        else if (e.type === "tool_call") patch((m) => ({ ...m, toolCalls: [...(m.toolCalls ?? []), e.call] }));
+        else if (e.type === "done") {
+          finished = true;
+          patch((m) => ({ ...m, ...e.message, id: replyId, speaker: e.message.speaker ?? m.speaker, toolCalls: e.message.toolCalls ?? m.toolCalls }));
+        } else {
+          finished = true;
+          patch((m) => ({ ...m, failed: e.message }));
+        }
+      }
+      if (!finished) patch((m) => ({ ...m, failed: "The connection closed before the reply finished." }));
+    } catch (e) {
+      if (ctl.signal.aborted || !alive.current) return;
+      if (e instanceof ChatRequestError) {
+        // Nothing was sent: take the optimistic message back and give the text back to the box.
+        setMessages((all) => all.filter((x) => x.id !== `u${id}`));
+        setDraft(text);
+        setSendError(e.message);
+      } else {
+        patch((m) => ({ ...m, failed: "The connection dropped." }));
+      }
+    } finally {
+      if (alive.current) setStreaming(false);
+    }
+  }
+
+  async function send(retryText?: string) {
+    const text = (retryText ?? draft).trim();
+    if (!text || streaming) return;
+    touched.current = true;
+    const speaker = `${thread.roles.find((r) => r.role === role)?.label} · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`;
+    const id = ++counter.current;
+    setDraft("");
+    setSendError(null);
+    setStreaming(true);
+    setMessages((m) => [...m, { id: `u${id}`, role: "user", text }]);
+    await (live ? sendLive(text, speaker, id, live.apiUrl) : sendMock(text, speaker, id));
+  }
+
+  /** Drops the broken reply and its question, then asks again. */
+  function retry(replyIndex: number) {
+    const question = messages[replyIndex - 1];
+    if (question?.role !== "user") return;
+    setMessages((all) => all.filter((_, i) => i < replyIndex - 1 || i > replyIndex));
+    void send(question.text);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -183,8 +250,9 @@ export function Chat({ thread }: { thread: ChatThread }) {
               key={m.id}
               message={m}
               streaming={streaming && i === last}
+              onRetry={m.failed && !streaming ? () => retry(i) : undefined}
               projectId={thread.project.id}
-              runRequest={streaming && i === last ? undefined : (messages[i - 1]?.text ?? m.text).slice(0, MAX_MESSAGE)}
+              runRequest={(streaming && i === last) || m.failed ? undefined : (messages[i - 1]?.text ?? m.text).slice(0, MAX_MESSAGE)}
             />
           ),
         )}
@@ -211,8 +279,14 @@ export function Chat({ thread }: { thread: ChatThread }) {
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder="Ask about the code, past decisions, or start planning a change"
+            aria-describedby={sendError ? "send-error" : undefined}
             className="resize-none border-0 bg-transparent p-0.5 leading-normal text-text outline-none placeholder:text-muted"
           />
+          {sendError && (
+            <p id="send-error" role="alert" className="m-0 text-[13px] text-bad">
+              {sendError}
+            </p>
+          )}
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-muted">{thread.toolsLine}</span>
             <Button type="submit" disabled={!canSend} className="h-[34px]! rounded-lg disabled:opacity-60">
