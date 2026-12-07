@@ -1,0 +1,38 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "a807c4f9-3358-4b7e-b3cf-2c22feee9530",
+  "prevIds": [
+    "fcec0c15-d2c2-4f2d-b825-6bd9a4eb9965"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "conversations",
+        "project_id"
+      ],
+      "writes": [
+        "s|colprop|public.conversations.project_id.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.project_id"
+      ],
+      "sqlHash": "92f3d5feda9964e2"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"conversations\",\"project_id\"]",
+      "set": {
+        "notNull": false
+      }
+    }
+  ]
+}

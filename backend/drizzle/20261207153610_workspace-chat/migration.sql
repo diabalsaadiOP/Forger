@@ -1,0 +1,1 @@
+ALTER TABLE "conversations" ALTER COLUMN "project_id" DROP NOT NULL;
