@@ -141,6 +141,13 @@ describe('Projects and runs (e2e)', () => {
     expect(res.body.message).toBe('Run not found.');
   });
 
+  it('GET /api/projects/:id returns one Project, 404 for an unknown id', async () => {
+    const { body } = await http().get('/api/projects/billing').expect(200);
+    expect(body).toMatchObject({ id: 'billing', name: 'Billing service', status: 'running', activeStage: 'QA' });
+    const missing = await http().get('/api/projects/nope').expect(404);
+    expect(missing.body.message).toBe('Project not found.');
+  });
+
   it('GET /api/projects/:id/run-setup matches RunSetup, 404 for unknown, degrades without the graph', async () => {
     const { body } = await http().get('/api/projects/billing/run-setup').expect(200);
     expect(body).toMatchObject({
