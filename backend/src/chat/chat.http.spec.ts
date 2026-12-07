@@ -289,6 +289,19 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
       ]);
     });
 
+    it('matches word by word and ranks the node with more matching words first', async () => {
+      // d1 contains timeout, of, 30 and minutes; r1 only timeout; a1 none of them
+      const res = await request(app.getHttpServer()).get(`${url}?q=timeout of 30 minutes`).expect(200);
+      expect(res.body.map((r: { id: string }) => r.id)).toEqual([`${g.testRun}-d1`, `${g.testRun}-r1`]);
+      // the whole phrase is in no title, but one word of it is: it still finds the run
+      const partial = await request(app.getHttpServer()).get(`${url}?q=sliding window refresh policy`).expect(200);
+      expect(partial.body.map((r: { id: string }) => r.id)).toEqual([`${g.testRun}-r1`]);
+    });
+
+    it('a query with no usable words answers an empty list, not an error', async () => {
+      expect((await request(app.getHttpServer()).get(`${url}?q=a - b`).expect(200)).body).toEqual([]);
+    });
+
     it('honours limit and rejects bad q and limit with 400', async () => {
       const server = app.getHttpServer();
       expect((await request(server).get(`${url}?q=idle&limit=1`).expect(200)).body).toHaveLength(1);

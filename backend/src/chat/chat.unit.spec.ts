@@ -1,3 +1,4 @@
+import { searchTerms } from './graph-search.service.js';
 import { CannedReplyGenerator, cannedReply, chunkText } from './canned-reply.generator.js';
 import { searchQuerySchema, sendMessageSchema } from './chat.schemas.js';
 import type { ReplyEvent } from './reply-generator.js';
@@ -69,5 +70,18 @@ describe('CannedReplyGenerator', () => {
       if (seen.length === 4) abort.abort();
     }
     expect(seen).toHaveLength(4);
+  });
+});
+
+describe('searchTerms', () => {
+  it('lowercases, splits on punctuation, drops one-letter words and repeats', () => {
+    expect(searchTerms('503 Health-Readiness checks, health a')).toEqual(['503', 'health', 'readiness', 'checks']);
+  });
+  it('keeps non-latin words and caps the count', () => {
+    expect(searchTerms('انتهاء الجلسة')).toEqual(['انتهاء', 'الجلسة']);
+    expect(searchTerms('aa bb cc dd ee ff gg hh')).toHaveLength(6);
+  });
+  it('is empty when there is nothing usable', () => {
+    expect(searchTerms('  - ? a ')).toEqual([]);
   });
 });

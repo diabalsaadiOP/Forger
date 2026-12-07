@@ -60,7 +60,7 @@ function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
       </div>
       {run.result ? (
         <div className="flex gap-2.5">
-          <CopyBranchButton branch={run.branch} />
+          {run.branchPushed !== false && <CopyBranchButton branch={run.branch} />}
           {run.branchPushed !== false && (
             <a href={`https://${run.repoUrl}/tree/${run.branch}`} target="_blank" rel="noopener noreferrer" className={buttonClasses("primary")}>
               Open on GitHub
