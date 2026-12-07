@@ -1,7 +1,8 @@
-import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
+import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
@@ -66,6 +67,11 @@ type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token
 
 const failureNotice = (role: RunRole) => `The ${STAGE_OF[role]} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
+const unavailableNotice = (role: RunRole, e: ProviderUnavailableError) =>
+  e.kind === 'quota'
+    ? `The ${STAGE_OF[role]} agent could not run: the Gemini quota for this key is used up or not available for this model. Check the plan and billing in Google AI Studio, then try again.`
+    : `Gemini stayed overloaded for about ${Math.max(1, Math.round(e.waitedMs / 60_000))} min, so the ${STAGE_OF[role]} agent was stopped. Try again in a few minutes.`;
+
 /**
  * Runs the agents for a run in the background. Every status change is a compare-and-set on `status = 'running'`,
  * so a cancelled run (or a run changed by anything else) is never overwritten by the worker.
@@ -88,6 +94,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     private readonly sandbox: SandboxService,
     private readonly git: HostGit,
     @Inject(REPO_CREDENTIALS) private readonly credentials: RepoCredentials,
+    @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -253,7 +260,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       });
       let found: Awaited<ReturnType<typeof runArchitect>>;
       try {
-        found = await runArchitect(ctx, layers, (q) => this.graph.search(teamId, runId, q), repo?.tools);
+        found = await this.withRetry(row, signal, () => runArchitect(ctx, layers, (q) => this.graph.search(teamId, runId, q), repo?.tools));
       } finally {
         await repo?.close(); // closed as soon as the plan is written: nothing waits at the approval gate holding a container
       }
@@ -601,17 +608,17 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async devSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'dev', signal);
-    return runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task }), session);
+    return this.withRetry(row, signal, () => runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task }), session));
   }
 
   private async qaSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'qa', signal);
-    return runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task }), session);
+    return this.withRetry(row, signal, () => runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task }), session));
   }
 
   private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session);
+    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session));
   }
 
   private async finishSandbox(row: RunRow, signal: AbortSignal, art: RunArtifacts, attempts: number, plan: PlanOutput, reviewMeta: string, outcome: PublishOutcome, repoUrl: string): Promise<void> {
@@ -662,7 +669,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async devStep(row: RunRow, signal: AbortSignal, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'dev', signal);
-    const out = await runDev(ctx, buildLayers({ role: 'dev', pinnedSkills, persona, task }));
+    const out = await this.withRetry(row, signal, () => runDev(ctx, buildLayers({ role: 'dev', pinnedSkills, persona, task })));
     const files = out.output.files.filter((f) => safePath(f.path));
     if (!files.length) throw new Error('dev produced no usable file paths');
     return { ...out, output: { ...out.output, files } };
@@ -670,12 +677,12 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async qaStep(row: RunRow, signal: AbortSignal, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'qa', signal);
-    return runQa(ctx, buildLayers({ role: 'qa', pinnedSkills, persona, task }));
+    return this.withRetry(row, signal, () => runQa(ctx, buildLayers({ role: 'qa', pinnedSkills, persona, task })));
   }
 
   private async reviewStep(row: RunRow, signal: AbortSignal, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task }));
+    return this.withRetry(row, signal, () => runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task })));
   }
 
   /** `text` is already honest for its mode (desk-check wording in text mode, the grounded headline in sandbox mode). */
@@ -750,6 +757,24 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     if (done) await this.graph.syncRun(row.teamId, done);
   }
 
+  /**
+   * Runs one agent call and, when Gemini is overloaded, waits and runs it again (see ai/provider-retry.ts), showing the wait in the
+   * run's notice. The call restarts from its beginning: a Dev call keeps the workspace, but its earlier tool steps are repeated.
+   * shortcut: restarts the whole agent call instead of resuming mid-loop; upgrade if long Dev loops are often cut by overloads.
+   */
+  private withRetry<T>(row: RunRow, signal: AbortSignal, call: () => Promise<T>): Promise<T> {
+    return withProviderRetry(call, this.retryPolicy, {
+      signal,
+      onWait: async ({ retry, waitMs }) => {
+        const total = this.retryPolicy.scheduleMs.length;
+        await this.cas(row, { notice: `Gemini is busy. Waiting ${Math.max(1, Math.round(waitMs / 1000))} s before trying again (retry ${retry} of ${total}).` });
+      },
+      onRecovered: async () => {
+        await this.cas(row, { notice: row.notice ?? null });
+      },
+    });
+  }
+
   /** A model or system error: the run fails with a safe notice (detail only in the server log). */
   private async fail(row: RunRow, role: RunRole, error: unknown, signal: AbortSignal): Promise<void> {
     if (error instanceof Stop || signal.aborted) return;
@@ -758,7 +783,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       status: 'failed',
       stage: 'Failed',
       stages: stagesFailed(row.stages, STAGE_OF[role]),
-      notice: failureNotice(role),
+      notice: error instanceof ProviderUnavailableError ? unavailableNotice(role, error) : failureNotice(role),
     });
     if (failed) await this.graph.syncRun(row.teamId, failed);
   }

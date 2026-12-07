@@ -6,7 +6,9 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { APICallError } from 'ai';
 import { ModelRegistry } from '../src/ai/model-registry.js';
+import { PROVIDER_RETRY, type RetryPolicy } from '../src/ai/provider-retry.js';
 import { AppModule } from '../src/app.module.js';
 import { SETTINGS_READER, type RoleSetup, type SettingsReader } from '../src/contracts/services.js';
 import { Neo4jService } from '../src/graph/neo4j.service.js';
@@ -47,6 +49,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
   let graphDown = false;
   let script: Script = happy;
   const mock = scriptedModel(() => script);
+  const retry: RetryPolicy = { scheduleMs: [20, 20, 20], maxTotalWaitMs: 10_000 }; // tiny waits: the real policy waits minutes
+  const overloaded = () => new APICallError({ message: 'The model is overloaded. Please try again later. key AIzaSySECRET', url: 'https://x', requestBodyValues: {}, statusCode: 503, isRetryable: false });
   const http = () => request(app.getHttpServer());
 
   const get = async (id: string) => (await http().get(`/api/runs/${id}`).expect(200)).body;
@@ -91,6 +95,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ModelRegistry)
       .useValue(Object.assign(new ModelRegistry({ get: () => 'k' } as never), { languageModel: () => mock.model }))
+      .overrideProvider(PROVIDER_RETRY)
+      .useValue(retry)
       .overrideProvider(SETTINGS_READER)
       .useValue(settingsDouble)
       .overrideProvider(getDrizzleToken())
@@ -270,6 +276,76 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     expect(run.notice).toMatch(/^The Dev agent could not finish/);
     expect(JSON.stringify(run)).not.toMatch(/AIza|SECRET|exploded|internal\.example/);
     expect(run.stages[2]).toMatchObject({ label: 'Dev', state: 'done', note: { text: 'failed', tone: 'bad' } });
+  });
+
+  it('a Gemini overload is waited out: the run shows it is waiting, then carries on and finishes', async () => {
+    let failures = 0;
+    const notices: string[] = [];
+    reset((role, call, s) => {
+      if (role === 'dev' && failures < 2) {
+        failures++;
+        throw overloaded();
+      }
+      return happy(role, call, s);
+    });
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    for (let i = 0; i < 400; i++) {
+      const run = await get(id);
+      if (run.notice) notices.push(run.notice);
+      if (run.status === 'done') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const run = await waitFor(id, 'done');
+    expect(failures).toBe(2);
+    expect(notices.some((n) => /^Gemini is busy\. Waiting \d+ s before trying again \(retry \d of 3\)/.test(n))).toBe(true);
+    expect(run.notice ?? '').not.toMatch(/Gemini is busy/); // the wait notice is gone once the call works
+  });
+
+  it('an overload that outlasts the retries fails the run with a clear notice and no provider text', async () => {
+    reset((role, call, s) => {
+      if (role === 'dev') throw overloaded();
+      return happy(role, call, s);
+    });
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'failed');
+    expect(mock.calls.dev).toBe(4); // the first try and three retries
+    expect(run.notice).toMatch(/^Gemini stayed overloaded .* the Dev agent was stopped\. Try again in a few minutes\.$/);
+    expect(JSON.stringify(run)).not.toMatch(/AIza|SECRET|overloaded\. Please/);
+  });
+
+  it('an exhausted quota fails at once without waiting', async () => {
+    reset((role, call, s) => {
+      if (role === 'architect') throw new APICallError({ message: 'quota', url: 'https://x', requestBodyValues: {}, statusCode: 429, isRetryable: false, responseBody: '{"error":{"message":"exceeded your current quota"}}' });
+      return happy(role, call, s);
+    });
+    const run = await waitFor(await startRun(), 'failed');
+    expect(mock.calls.architect).toBe(1);
+    expect(run.notice).toMatch(/quota for this key/);
+  });
+
+  it('cancel during an overload wait stops it at once and nothing is retried', async () => {
+    const saved = { ...retry };
+    retry.scheduleMs = [30_000];
+    retry.maxTotalWaitMs = 120_000;
+    try {
+      reset((role, call, s) => {
+        if (role === 'dev') throw overloaded();
+        return happy(role, call, s);
+      });
+      const id = await toGate();
+      await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+      for (let i = 0; i < 200 && !/Gemini is busy/.test((await get(id)).notice ?? ''); i++) await new Promise((r) => setTimeout(r, 20));
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+      const started = Date.now();
+      await pipeline.whenIdle();
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(mock.calls.dev).toBe(1);
+      expect(await get(id)).toMatchObject({ status: 'cancelled' });
+    } finally {
+      Object.assign(retry, saved);
+    }
   });
 
   it('an Architect error fails the run too', async () => {

@@ -1,10 +1,14 @@
 import { stepCountIs, streamText, type LanguageModel, type ToolSet } from 'ai';
 import { aiCallOptions } from '../ai/model-registry.js';
+import { classifyProviderError } from '../ai/provider-errors.js';
+import { abortableSleep } from '../ai/provider-retry.js';
 import { clip, type SourceCollector } from './chat-sources.js';
 import { displayResult } from './chat-tools.js';
 import type { ReplyEvent, ReplyHistoryMessage } from './reply-generator.js';
 
 export const MAX_STEPS = 6;
+/** A person is watching the chat, so it only rides out a short blip (about 11 s); a longer overload is reported. */
+export const CHAT_RETRY_DELAYS_MS = [3000, 8000];
 
 // Old answers carry [n] markers that referred to the numbering of their own request; the model must not reuse them.
 const stripMarkers = (t: string) => t.replace(/[ \t]?\[\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})*\]/g, '');
@@ -21,7 +25,28 @@ export async function* streamReply(opts: {
   tools: ToolSet;
   collector: SourceCollector;
   signal: AbortSignal;
+  retryDelaysMs?: number[];
 }): AsyncGenerator<ReplyEvent> {
+  const delays = opts.retryDelaysMs ?? CHAT_RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt++) {
+    let yielded = false;
+    try {
+      for await (const event of streamOnce(opts)) {
+        yielded = true;
+        yield event;
+      }
+      return;
+    } catch (error) {
+      const delay = delays[attempt];
+      // retry only when nothing reached the user yet (no tokens, no tool calls, so no duplicated text or sources)
+      if (yielded || delay === undefined || opts.signal.aborted || classifyProviderError(error).kind !== 'transient') throw error;
+      await abortableSleep(delay, opts.signal).catch(() => undefined);
+      if (opts.signal.aborted) return;
+    }
+  }
+}
+
+async function* streamOnce(opts: Parameters<typeof streamReply>[0]): AsyncGenerator<ReplyEvent> {
   const { signal } = opts;
   const messages = opts.history.filter((m) => m.text.trim()).map((m) => ({ ...m, text: m.role === 'assistant' ? stripMarkers(m.text) : m.text }));
   while (messages[0]?.role === 'assistant') messages.shift();
