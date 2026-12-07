@@ -35,6 +35,18 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${API_URL}/api${path}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw await failure(res, `PUT ${path}`);
+  return res.json() as Promise<T>;
+}
+
+async function del<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_URL}/api${path}`, { method: "DELETE" });
+  if (!res.ok) throw await failure(res, `DELETE ${path}`);
+  return res.json() as Promise<T>;
+}
+
 // Paths follow docs/mvp-plan.md and are served by the NestJS backend (backend/src).
 export const httpApi: ForgerApi = {
   getSession: () => get("/auth/session"),
@@ -51,4 +63,6 @@ export const httpApi: ForgerApi = {
   listSettings: (projectId, tab) => get(`/projects/${encodeURIComponent(projectId)}/settings/${tab}`),
   addSkill: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/skills`, input),
   setSkillEnabled: (projectId, skillId, enabled) => post(`/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillId)}`, { enabled }),
+  setRepoToken: (projectId, token) => put(`/projects/${encodeURIComponent(projectId)}/repo-token`, { token }),
+  clearRepoToken: (projectId) => del(`/projects/${encodeURIComponent(projectId)}/repo-token`),
 };

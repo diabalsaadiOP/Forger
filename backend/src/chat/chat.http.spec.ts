@@ -41,6 +41,7 @@ const projectView: ProjectView = {
   skillCount: 7,
   mcpCount: 2,
   status: 'idle',
+  repoTokenSet: false,
 };
 
 @Global()

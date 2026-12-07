@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { api } from "@/lib/api";
 import type { Scope } from "@/lib/api/types";
+import { parseRepoToken } from "@/lib/repo-token";
 import { parseGitUrl } from "@/lib/settings";
 
 export type AddSkillState = { error?: string; added?: string; url?: string };
@@ -26,6 +27,33 @@ export async function addSkillAction(projectId: string, _prev: AddSkillState, fo
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not add the skill.", url: raw };
   }
+}
+
+export type RepoTokenState = { error?: string };
+
+// The token goes from the form to the API and nowhere else: it is never returned, logged or put in an error.
+export async function saveRepoTokenAction(projectId: string, _prev: RepoTokenState, formData: FormData): Promise<RepoTokenState> {
+  const parsed = parseRepoToken(String(formData.get("token") ?? ""));
+  if (!parsed.ok) return { error: parsed.error };
+  if (!(await projectExists(projectId))) return { error: "This project no longer exists." };
+  try {
+    await api.setRepoToken(projectId, parsed.token);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not save the token." };
+  }
+  revalidatePath(`/projects/${projectId}/settings`);
+  return {};
+}
+
+export async function clearRepoTokenAction(projectId: string): Promise<RepoTokenState> {
+  if (!(await projectExists(projectId))) return { error: "This project no longer exists." };
+  try {
+    await api.clearRepoToken(projectId);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not remove the token." };
+  }
+  revalidatePath(`/projects/${projectId}/settings`);
+  return {};
 }
 
 /** Returns the error instead of throwing: a thrown error in a client transition would replace the whole page. */

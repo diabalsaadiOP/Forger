@@ -113,7 +113,10 @@ const settingsOf = (projectId: string) => {
 
 // FORGER_MOCK_EMPTY=1 returns no projects or runs, to exercise the empty state.
 const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
-const findProject = (id: string) => (empty() ? [] : projects()).find((p) => p.id === id);
+// shortcut: the repo-token flag lives in memory (the mock never stores the token itself), the real backend persists it encrypted
+const withToken = new Set<string>();
+const withFlag = (p: Project): Project => ({ ...p, repoTokenSet: withToken.has(p.id) });
+const findProject = (id: string) => (empty() ? [] : projects().map(withFlag)).find((p) => p.id === id);
 
 export const mockApi: ForgerApi = {
   async getSession() {
@@ -121,7 +124,7 @@ export const mockApi: ForgerApi = {
     return { user: { name: "Diab Al Sadi", role: "owner" }, team: { id: "optimum", name: "Optimum Partners" } };
   },
   async listProjects() {
-    return empty() ? [] : projects();
+    return empty() ? [] : projects().map(withFlag);
   },
   async getProject(projectId) {
     return findProject(projectId) ?? null;
@@ -189,5 +192,15 @@ export const mockApi: ForgerApi = {
     if (!row) throw new Error(`Unknown skill ${skillId}`);
     row.enabled = enabled;
     return { ...row };
+  },
+  async setRepoToken(projectId) {
+    if (!findProject(projectId)) throw new Error("Project not found.");
+    withToken.add(projectId);
+    return { repoTokenSet: true };
+  },
+  async clearRepoToken(projectId) {
+    if (!findProject(projectId)) throw new Error("Project not found.");
+    withToken.delete(projectId);
+    return { repoTokenSet: false };
   },
 };
