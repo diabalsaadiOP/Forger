@@ -6,10 +6,10 @@ const out = (over: Partial<SandboxQaOutput> = {}): SandboxQaOutput => ({ verdict
 const cmd = (command: string, exitCode = 0, over: Partial<RecordedCommand> = {}): RecordedCommand => ({ command, exitCode, timedOut: false, tail: '', ...over });
 
 describe('isTestCommand: only a plain command whose exit code is the test result counts', () => {
-  it.each(['npm test', 'npm run test', 'pnpm test', 'yarn test', 'npx vitest run', 'node --test', 'node --test test/', 'pytest -q', 'go test ./...', 'cargo test', 'cd backend && npm test', 'CI=1 npm test', 'npm test 2>&1', 'python -m pytest'])('counts %s', (c) => {
+  it.each(['npm test', 'npm run test', 'pnpm test', 'yarn test', 'npx vitest run', 'node --test', 'node --test test/', 'pytest -q', 'go test ./...', 'cargo test', 'cd backend && npm test', 'CI=1 npm test', 'npm test 2>&1', 'python -m pytest', 'npm --prefix backend test', 'npm --prefix backend run test', 'npm -C backend test', 'npm --silent test', 'npm --workspace=backend test', 'npm --workspace backend run test', 'pnpm -C backend test', 'pnpm --filter api run test', 'yarn --cwd backend test', 'npm test --prefix backend'])('counts %s', (c) => {
     expect(isTestCommand(c)).toBe(true);
   });
-  it.each(['echo vitest', 'cat package.json', 'npm test || true', 'true; npm test', 'npm test | tail -5', 'ls && echo jest', 'echo $(npm test)', 'npm install', 'npm run build', 'grep test x'])('does not count %s', (c) => {
+  it.each(['echo vitest', 'cat package.json', 'npm test || true', 'true; npm test', 'npm test | tail -5', 'ls && echo jest', 'echo $(npm test)', 'npm install', 'npm run build', 'grep test x', 'npm --prefix backend run build', 'npm --prefix backend run lint', 'npm --prefix test install', 'yarn --cwd test build', 'npm --prefix backend test || true', 'npm --prefix backend test | tail', 'npm --prefix backend', 'npm --prefix', 'npm config set test x'])('does not count %s', (c) => {
     expect(isTestCommand(c)).toBe(false);
   });
 });

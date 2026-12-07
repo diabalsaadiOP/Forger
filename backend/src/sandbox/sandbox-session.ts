@@ -49,6 +49,14 @@ const guard = (flag: 'e' | 'm') =>
   `p=$(realpath -${flag} -- "$1") || { echo "no such path" >&2; exit 3; }; case "$p" in /workspace|/workspace/*) ;; *) echo "path escapes /workspace" >&2; exit 4;; esac;`;
 const GIT = 'git -c core.hooksPath=/dev/null -c safe.directory=/workspace';
 
+/**
+ * New files the agent did not write on purpose: build output and caches that commands like `npm run build` leave behind
+ * (a repo that does not ignore them would otherwise put them in the patch, and a pushed branch). Applies only to files git does not
+ * know yet, so real edits to tracked files always show. The list is fixed: nothing here comes from the sandbox.
+ */
+const GENERATED_PATHS = ['**/*.tsbuildinfo', '**/node_modules/**', '**/dist/**', '**/build/**', '**/out/**', '**/coverage/**', '**/.next/**', '**/.turbo/**', '**/.cache/**', '**/__pycache__/**', '**/*.pyc', '**/*.log', '**/.DS_Store'];
+const ADD_NEW_FILES = `${GIT} add -A -N -- . ${GENERATED_PATHS.map((g) => `':(exclude,glob)${g}'`).join(' ')}`;
+
 /** Host-side half of the path confinement: normalises to an absolute path under /workspace or throws. */
 export function toWorkspacePath(p: unknown): string {
   if (typeof p !== 'string' || p.length === 0 || p.length > 500 || p.includes('\0')) throw new SandboxPathError('Invalid path.');
@@ -302,7 +310,7 @@ export class SandboxSession {
     this.assertReady();
     const cap = Math.min(Math.max(Math.floor(maxBytes), 1024), DIFF_MAX_BYTES);
     const r = await this.serial(() =>
-      this.exec(['sh', '-c', `cd /workspace && ${GIT} add -A -N -- . && ${GIT} diff --binary --no-color --no-ext-diff --no-textconv "$1"`, 'sh', this.baseCommit as string], {
+      this.exec(['sh', '-c', `cd /workspace && ${ADD_NEW_FILES} && ${GIT} diff --binary --no-color --no-ext-diff --no-textconv "$1"`, 'sh', this.baseCommit as string], {
         maxOutputBytes: cap,
         cwd: WORKSPACE,
       }),
@@ -315,7 +323,7 @@ export class SandboxSession {
   async numstat(): Promise<{ path: string; added: number; removed: number }[]> {
     this.assertReady();
     const r = await this.serial(() =>
-      this.exec(['sh', '-c', `cd /workspace && ${GIT} add -A -N -- . && ${GIT} diff --numstat -z --no-renames "$1"`, 'sh', this.baseCommit as string], {
+      this.exec(['sh', '-c', `cd /workspace && ${ADD_NEW_FILES} && ${GIT} diff --numstat -z --no-renames "$1"`, 'sh', this.baseCommit as string], {
         maxOutputBytes: OUTPUT_CAP * 4,
         cwd: WORKSPACE,
       }),
@@ -332,7 +340,7 @@ export class SandboxSession {
   async changedFiles(): Promise<string[]> {
     this.assertReady();
     const r = await this.serial(() =>
-      this.exec(['sh', '-c', `cd /workspace && ${GIT} add -A -N -- . && ${GIT} diff --name-only -z --no-renames "$1"`, 'sh', this.baseCommit as string], {
+      this.exec(['sh', '-c', `cd /workspace && ${ADD_NEW_FILES} && ${GIT} diff --name-only -z --no-renames "$1"`, 'sh', this.baseCommit as string], {
         maxOutputBytes: OUTPUT_CAP * 4,
         cwd: WORKSPACE,
       }),

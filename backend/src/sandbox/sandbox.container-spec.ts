@@ -174,6 +174,24 @@ describe.skipIf(!process.env.RUN_SANDBOX_TESTS)('sandbox with a real container r
     expect(out).toHaveProperty('error');
   });
 
+  it('leaves generated files out of the diff, but never real edits to tracked files', async () => {
+    await s.run('mkdir -p dist coverage sub/build .cache && echo x > tsconfig.build.tsbuildinfo && echo x > sub/tsbuildinfo-not-an-artifact.txt && echo y > dist/out.js && echo z > coverage/c.txt && echo w > sub/build/o.js && echo v > .cache/k && echo l > run.log');
+    await s.writeFile('src/feature.js', 'module.exports = 1;\n');
+    const files = await s.changedFiles();
+    expect(files).toContain('src/feature.js');
+    expect(files).toContain('sub/tsbuildinfo-not-an-artifact.txt'); // only the real artifact patterns are excluded, by name
+    for (const junk of ['tsconfig.build.tsbuildinfo', 'dist/out.js', 'coverage/c.txt', 'sub/build/o.js', '.cache/k', 'run.log']) expect(files).not.toContain(junk);
+    const { diff } = await s.diff();
+    expect(diff).toContain('src/feature.js');
+    expect(diff).not.toMatch(/tsbuildinfo\n|dist\/out|coverage\/c|build\/o\.js|run\.log/);
+    expect((await s.numstat()).map((f) => f.path)).not.toContain('dist/out.js');
+    // a TRACKED file is reported even when its path matches a generated pattern
+    const setup = await s.run('mkdir -p out && echo a > out/tracked.txt && git -c safe.directory=/workspace add -f out/tracked.txt && git -c safe.directory=/workspace -c user.name=t -c user.email=t@e.com commit -qm t && echo b >> out/tracked.txt');
+    expect(setup.exitCode, setup.stdout + setup.stderr).toBe(0);
+    expect(await s.changedFiles()).toContain('out/tracked.txt');
+    await s.run('git -c safe.directory=/workspace reset -q --hard HEAD~1 || true');
+  });
+
   it('write_file refuses to write inside .git (it decides what git diff reports)', async () => {
     for (const p of ['.git/config', '.GIT/hooks/pre-commit', '.git./config', 'sub/.git/x', 'GIT~1/config']) {
       await expect(s.writeFile(p, '[core]\n')).rejects.toThrow(/Writing inside \.git is not allowed/);

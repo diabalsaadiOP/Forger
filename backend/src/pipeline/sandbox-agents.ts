@@ -70,8 +70,11 @@ export function qaTools(session: SandboxSession, signal: AbortSignal | undefined
 }
 
 const SEG_OPERATORS = /\|\||[;|`\n]|\$\(/;
-const TEST_START =
-  /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)(?:\s|$)|(?:npx\s+(?:--no-install\s+)?)?(?:vitest|jest|mocha|pytest|ava)(?:\s|$)|node\s+(?:\S+\s+)*--test(?:\s|$)|go\s+test(?:\s|$)|cargo\s+test(?:\s|$)|deno\s+test(?:\s|$)|dotnet\s+test(?:\s|$)|make\s+test(?:\s|$)|rspec(?:\s|$)|phpunit(?:\s|$)|(?:\.\/)?(?:mvnw?|gradlew?)\s+(?:\S+\s+)*test(?:\s|$)|python3?\s+-m\s+(?:pytest|unittest)(?:\s|$))/;
+// Flags of npm/pnpm/yarn/bun that take a value, so `npm --prefix test install` is `install` run in `test/`, not the test command.
+const VALUE_FLAGS = '--prefix|--workspace|--cwd|--filter|--dir|-w|-C|-F';
+const PM_FLAG = `(?:(?:${VALUE_FLAGS})(?:=\\S+|\\s+\\S+)|(?!(?:${VALUE_FLAGS})(?:=|\\s|$))-{1,2}[\\w-]+(?:=\\S+)?)`;
+const PM_TEST = `(?:npm|pnpm|yarn|bun)\\s+(?:${PM_FLAG}\\s+)*(?:run\\s+|run-script\\s+)?(?:test|t)(?:\\s|$)`;
+const TEST_START = new RegExp(`^(?:${PM_TEST}|(?:npx\\s+(?:--no-install\\s+)?)?(?:vitest|jest|mocha|pytest|ava)(?:\\s|$)|node\\s+(?:\\S+\\s+)*--test(?:\\s|$)|go\\s+test(?:\\s|$)|cargo\\s+test(?:\\s|$)|deno\\s+test(?:\\s|$)|dotnet\\s+test(?:\\s|$)|make\\s+test(?:\\s|$)|rspec(?:\\s|$)|phpunit(?:\\s|$)|(?:\\.\\/)?(?:mvnw?|gradlew?)\\s+(?:\\S+\\s+)*test(?:\\s|$)|python3?\\s+-m\\s+(?:pytest|unittest)(?:\\s|$))`);
 
 /**
  * Does this command run the project's tests, with an exit code that means the test result?
