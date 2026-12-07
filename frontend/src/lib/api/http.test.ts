@@ -17,6 +17,21 @@ describe("repo token calls", () => {
   });
 });
 
+describe("project create and delete calls", () => {
+  it("POSTs the project, DELETEs it (204 has no body) and surfaces the backend's message", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ id: "x" }), { status: 201 })));
+    vi.stubGlobal("fetch", fetchMock);
+    await httpApi.createProject({ name: "X", repoUrl: "github.com/a/b" });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/projects"), expect.objectContaining({ method: "POST", body: '{"name":"X","repoUrl":"github.com/a/b"}' }));
+    await expect(httpApi.deleteProject("billing")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/projects/billing"), expect.objectContaining({ method: "DELETE" }));
+    reply(409, { message: 'A project named "X" already exists.' });
+    await expect(httpApi.createProject({ name: "X", repoUrl: "github.com/a/b" })).rejects.toThrow('A project named "X" already exists.');
+    reply(404, { message: "Project not found." });
+    await expect(httpApi.deleteProject("nope")).rejects.toThrow("Project not found.");
+  });
+});
+
 describe("http client errors", () => {
   it("surfaces the backend's message for a failed write", async () => {
     reply(409, { message: "This run is done and can no longer be changed." });

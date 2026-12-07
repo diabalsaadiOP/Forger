@@ -148,12 +148,17 @@ export type SettingItem = {
   enabled?: boolean;
 };
 
+export type CreateProjectInput = { name: string; repoUrl: string; personaId?: string };
 export type AddSkillInput = { gitUrl: string; scope: Scope };
 
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
   getProject(projectId: string): Promise<Project | null>;
+  createProject(input: CreateProjectInput): Promise<Project>;
+  /** Cancels the project's runs in progress and removes it with everything that belongs to it. */
+  deleteProject(projectId: string): Promise<void>;
+  listPersonas(): Promise<Persona[]>;
   listRecentRuns(): Promise<RunSummary[]>;
   getRunSetup(projectId: string): Promise<RunSetup | null>;
   startRun(projectId: string, input: StartRunInput): Promise<{ runId: string }>;

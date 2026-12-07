@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Put, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
-import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Post, NotFoundException, Param, Put, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { ApiConflictResponse, ApiCreatedResponse, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { CurrentTeam } from '../session/current-team.js';
+import { ProjectLifecycleService } from './project-lifecycle.service.js';
+import { createProjectSchema, type CreateProject } from './projects.schemas.js';
 import { ProjectViewService } from './project-view.service.js';
 import { RepoCredentialsService } from './repo-credentials.service.js';
 import { repoTokenSchema } from './repo-token.schema.js';
@@ -15,8 +17,27 @@ export class ProjectsController {
   constructor(
     private readonly view: ProjectViewService,
     private readonly credentials: RepoCredentialsService,
+    private readonly lifecycle: ProjectLifecycleService,
     private readonly current: CurrentTeam,
   ) {}
+
+  /** Creates a project from { name, repoUrl, personaId? }; the id is a slug of the name. Answers the same view as GET /projects/:id. */
+  @Post()
+  @HttpCode(201)
+  @ApiCreatedResponse({ description: 'The new project' })
+  @ApiConflictResponse({ description: 'A project with this name (or slug) already exists' })
+  create(@Body({ schema: createProjectSchema }) body: CreateProject) {
+    return this.lifecycle.create(this.current.teamId, body);
+  }
+
+  /** Cancels the project's runs in flight, then deletes its runs, chats, project settings, repo token and graph nodes. */
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiNoContentResponse({ description: 'The project and everything that belongs to it is gone' })
+  @ApiNotFoundResponse({ description: 'Project not found.' })
+  async remove(@Param('id', { schema: idSchema }) id: string): Promise<void> {
+    await this.lifecycle.remove(this.current.teamId, id);
+  }
 
   /** Stores the token encrypted; the response never contains it. */
   @Put(':id/repo-token')

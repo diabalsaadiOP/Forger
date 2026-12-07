@@ -3,16 +3,19 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { buttonClasses } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Panel } from "@/components/ui/panel";
 import type { Project } from "@/lib/api/types";
 import { projectBadge, timeAgo } from "@/lib/format";
 import { ProjectsHeader } from "./projects-header";
 
-// shortcut: "New project" does nothing yet, the create-project flow has no mockup
 function NewProjectButton() {
-  return <Button>New project</Button>;
+  return (
+    <Link href="/projects/new" className={buttonClasses()}>
+      New project
+    </Link>
+  );
 }
 
 export function ProjectsOverview({ projects, now }: { projects: Project[]; now: string }) {

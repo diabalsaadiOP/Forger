@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { api } from "@/lib/api";
 import { parseTab, resolveOverrides, SETTINGS_TABS } from "@/lib/settings";
 import { AddSkillForm } from "./add-skill-form";
+import { DangerZone } from "./danger-zone";
 import { RepoTokenForm } from "./repo-token-form";
 import { SettingsTable } from "./settings-table";
 
@@ -68,6 +69,8 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
           <SettingsTable projectId={id} tab={tab} itemLabel={meta.itemLabel} detailLabel={meta.detailLabel} items={items} />
         </Panel>
       </div>
+
+      <DangerZone projectId={id} name={project.name} inProgress={project.status !== "idle"} />
     </div>
   );
 }

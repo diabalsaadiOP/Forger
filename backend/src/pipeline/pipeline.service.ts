@@ -76,6 +76,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly logger = new Logger(PipelineService.name);
   private readonly active = new Map<string, AbortController>();
   private readonly inflight = new Set<Promise<unknown>>();
+  /** The workers of each run (a relaunch can overlap the one it aborted), so a caller can wait for exactly these. */
+  private readonly workers = new Map<string, Set<Promise<unknown>>>();
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
@@ -139,6 +141,17 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     this.active.get(this.key(teamId, runId))?.abort();
   }
 
+  /**
+   * Aborts these runs and waits until their workers are gone: the model call is cancelled, the sandbox closed and any
+   * best-effort graph write finished, so nothing of these runs is written afterwards. The caller marks them cancelled first
+   * (the workers' compare-and-set then cannot change them).
+   */
+  async abortRuns(teamId: string, runIds: string[]): Promise<void> {
+    const keys = runIds.map((id) => this.key(teamId, id));
+    for (const key of keys) this.active.get(key)?.abort();
+    await Promise.allSettled(keys.flatMap((key) => [...(this.workers.get(key) ?? [])]));
+  }
+
   /** Starts the Architect (first plan, or a revision with the reject reason). */
   launchPlan(teamId: string, runId: string, feedback?: string): void {
     this.launch(teamId, runId, (signal) => this.planPhase(teamId, runId, signal, feedback));
@@ -163,8 +176,12 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       .finally(() => {
         if (this.active.get(key) === ac) this.active.delete(key);
         this.inflight.delete(p);
+        const mine = this.workers.get(key);
+        mine?.delete(p);
+        if (mine?.size === 0) this.workers.delete(key);
       });
     this.inflight.add(p);
+    this.workers.set(key, (this.workers.get(key) ?? new Set()).add(p));
   }
 
   /** Compare-and-set on status: null when the run is no longer `running` (cancelled or changed). */

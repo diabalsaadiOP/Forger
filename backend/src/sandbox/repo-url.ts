@@ -65,3 +65,21 @@ export async function assertPublicHost(host: string): Promise<void> {
   }
   if (addrs.length === 0 || addrs.some((a) => isPrivateAddress(a.address))) throw new SandboxError('Repository host is not allowed.');
 }
+
+const GITHUB_PART = /^[A-Za-z0-9_.-]+$/;
+
+/**
+ * The stored project value for a GitHub repository: `github.com/owner/repo`. Accepts that form, https URLs (also `www.`
+ * and a `.git` suffix), and throws a SandboxError with a user-facing message otherwise. Reuses normalizeRepoUrl for the
+ * generic checks (https, no credentials, no port, no IP literal, no query).
+ */
+export function parseGithubRepo(raw: string): string {
+  const { url, host } = normalizeRepoUrl(raw);
+  if (host !== 'github.com' && host !== 'www.github.com') throw new SandboxError('Only github.com repositories are supported.');
+  const parts = new URL(url).pathname.split('/').filter(Boolean);
+  if (parts.length !== 2) throw new SandboxError('Repository URL must be github.com/owner/repo.');
+  const [owner, file] = parts as [string, string];
+  const repo = file.slice(0, -'.git'.length); // normalizeRepoUrl always ends the path in .git
+  if (!GITHUB_PART.test(owner) || !GITHUB_PART.test(repo) || /^\.+$/.test(owner) || /^\.+$/.test(repo)) throw new SandboxError('Owner and repository may use letters, digits, "-", "_" and ".".');
+  return `github.com/${owner}/${repo}`;
+}

@@ -1,4 +1,4 @@
-import { mockRunApi, startMockRun } from "./mock-runs";
+import { mockRunApi, removeMockRuns, startMockRun } from "./mock-runs";
 import { cannedReply } from "../chat-stream";
 import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
@@ -116,7 +116,12 @@ const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
 // shortcut: the repo-token flag lives in memory (the mock never stores the token itself), the real backend persists it encrypted
 const withToken = new Set<string>();
 const withFlag = (p: Project): Project => ({ ...p, repoTokenSet: withToken.has(p.id) });
-const findProject = (id: string) => (empty() ? [] : projects().map(withFlag)).find((p) => p.id === id);
+// shortcut: created and deleted projects live in memory per server process, a restart resets them; the real backend persists them
+const created: Project[] = [];
+const removed = new Set<string>();
+const allProjects = () => (empty() ? [] : [...projects().filter((p) => !removed.has(p.id)), ...created].map(withFlag));
+const findProject = (id: string) => allProjects().find((p) => p.id === id);
+const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "") || "project";
 
 export const mockApi: ForgerApi = {
   async getSession() {
@@ -124,13 +129,35 @@ export const mockApi: ForgerApi = {
     return { user: { name: "Diab Al Sadi", role: "owner" }, team: { id: "optimum", name: "Optimum Partners" } };
   },
   async listProjects() {
-    return empty() ? [] : projects().map(withFlag);
+    return allProjects();
+  },
+  async createProject({ name, repoUrl, personaId }) {
+    const id = slugify(name);
+    if (id === "new") throw new Error('"new" is reserved. Choose another project name.');
+    const persona = personas.find((x) => x.id === (personaId ?? personas[0]!.id));
+    if (!persona) throw new Error("Choose one of the team personas.");
+    if (allProjects().some((p) => p.id === id)) throw new Error(`A project named "${name}" already exists.`);
+    const project: Project = { id, name, repoUrl, persona: { id: persona.id, name: persona.name }, skillCount: 0, mcpCount: 0, status: "idle" };
+    created.push(project);
+    return withFlag(project);
+  },
+  async deleteProject(projectId) {
+    if (!findProject(projectId)) throw new Error("Project not found.");
+    removed.add(projectId);
+    const i = created.findIndex((p) => p.id === projectId);
+    if (i >= 0) created.splice(i, 1);
+    withToken.delete(projectId);
+    settingsByProject.delete(projectId);
+    removeMockRuns(projectId);
+  },
+  async listPersonas() {
+    return structuredClone(personas);
   },
   async getProject(projectId) {
     return findProject(projectId) ?? null;
   },
   async listRecentRuns() {
-    return empty() ? [] : runs();
+    return empty() ? [] : runs().filter((r) => !removed.has(r.projectId));
   },
   async getRunSetup(projectId) {
     const project = findProject(projectId);

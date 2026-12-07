@@ -1,4 +1,4 @@
-import { isPrivateAddress, normalizeRepoUrl } from './repo-url.js';
+import { isPrivateAddress, normalizeRepoUrl, parseGithubRepo } from './repo-url.js';
 
 describe('normalizeRepoUrl', () => {
   it('turns the stored value into a clone URL', () => {
@@ -44,4 +44,46 @@ describe('isPrivateAddress', () => {
     expect(isPrivateAddress(a)).toBe(true),
   );
   it.each(['140.82.112.3', '8.8.8.8', '2606:4700::1111'])('%s is public', (a) => expect(isPrivateAddress(a)).toBe(false));
+});
+
+describe('parseGithubRepo', () => {
+  it.each([
+    'github.com/acme/app',
+    'https://github.com/acme/app',
+    'https://github.com/acme/app.git',
+    'https://www.github.com/acme/app/',
+    'HTTPS://GitHub.com/acme/app.git',
+  ])('normalises %s', (raw) => {
+    expect(parseGithubRepo(raw)).toBe('github.com/acme/app');
+  });
+
+  it('keeps dots, dashes and underscores in owner and repo', () => {
+    expect(parseGithubRepo('github.com/a-b_c/my.repo-1')).toBe('github.com/a-b_c/my.repo-1');
+  });
+
+  it.each([
+    'github.com/acme',
+    'github.com/acme/app/tree/main',
+    'github.com/acme/app/issues',
+    'https://gitlab.com/acme/app',
+    'https://evil.github.com/acme/app',
+    'https://github.com.evil.com/acme/app',
+    'http://github.com/acme/app',
+    'https://user:pw@github.com/acme/app',
+    'https://github.com/acme/app?x=1',
+    'https://github.com/acme/app#frag',
+    'https://github.com:8443/acme/app',
+    'https://140.82.112.3/acme/app',
+    'https://[::1]/acme/app',
+    'https://github.com/acme/%41pp',
+    'https://github.com/acme/ap$p',
+    'github.com/acme/..',
+    'github.com/../app',
+    'git@github.com:acme/app.git',
+    'file:///tmp/x/y',
+    '/tmp/x/y',
+    '',
+  ])('rejects %s', (raw) => {
+    expect(() => parseGithubRepo(raw)).toThrow();
+  });
 });

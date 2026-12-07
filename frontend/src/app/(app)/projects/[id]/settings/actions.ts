@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { confirmationMatches } from "@/lib/project-input";
 import { api } from "@/lib/api";
 import type { Scope } from "@/lib/api/types";
 import { parseRepoToken } from "@/lib/repo-token";
@@ -54,6 +56,22 @@ export async function clearRepoTokenAction(projectId: string): Promise<RepoToken
   }
   revalidatePath(`/projects/${projectId}/settings`);
   return {};
+}
+
+export type DeleteProjectState = { error?: string };
+
+// The name is checked here too: the disabled button is a convenience, the server action is the boundary.
+export async function deleteProjectAction(projectId: string, _prev: DeleteProjectState, formData: FormData): Promise<DeleteProjectState> {
+  const project = await api.getProject(projectId);
+  if (!project) redirect("/projects"); // already gone
+  if (!confirmationMatches(String(formData.get("confirm") ?? ""), project.name)) return { error: "Type the project name exactly to confirm." };
+  try {
+    await api.deleteProject(projectId);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not delete the project." };
+  }
+  revalidatePath("/", "layout"); // the sidebar fallback links change
+  redirect("/projects"); // outside the try: redirect works by throwing
 }
 
 /** Returns the error instead of throwing: a thrown error in a client transition would replace the whole page. */

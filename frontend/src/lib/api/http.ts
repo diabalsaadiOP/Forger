@@ -44,7 +44,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
 async function del<T>(path: string): Promise<T> {
   const res = await fetch(`${API_URL}/api${path}`, { method: "DELETE" });
   if (!res.ok) throw await failure(res, `DELETE ${path}`);
-  return res.json() as Promise<T>;
+  return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
 // Paths follow docs/mvp-plan.md and are served by the NestJS backend (backend/src).
@@ -52,6 +52,9 @@ export const httpApi: ForgerApi = {
   getSession: () => get("/auth/session"),
   listProjects: () => get("/projects"),
   getProject: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}`),
+  createProject: (input) => post("/projects", input),
+  deleteProject: (projectId) => del(`/projects/${encodeURIComponent(projectId)}`),
+  listPersonas: () => get("/personas"),
   listRecentRuns: () => get("/runs?recent=true"),
   getRunSetup: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/run-setup`),
   startRun: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/runs`, input),

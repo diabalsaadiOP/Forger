@@ -157,6 +157,11 @@ export function startMockRun(project: { id: string; name: string; repoUrl: strin
   return "run-143";
 }
 
+/** Drops the mock runs of a deleted project (the seeded ones are filtered by the caller). */
+export function removeMockRuns(projectId: string): void {
+  for (const [id, run] of store) if (run.projectId === projectId) store.delete(id);
+}
+
 export const mockRunApi: RunApi = {
   async getRun(runId) {
     const run = load(runId);
