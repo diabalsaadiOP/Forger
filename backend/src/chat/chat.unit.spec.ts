@@ -3,6 +3,8 @@ import { searchQuerySchema, sendMessageSchema } from './chat.schemas.js';
 import type { ReplyEvent } from './reply-generator.js';
 import { sseFrame } from './sse.js';
 
+const base = { teamId: 't', history: [], project: { id: 'p', name: 'P', repoUrl: 'https://x/y', personaId: 'a', personaName: 'A', personaSummary: 's' } };
+
 async function collect(iter: AsyncIterable<ReplyEvent>): Promise<ReplyEvent[]> {
   const out: ReplyEvent[] = [];
   for await (const e of iter) out.push(e);
@@ -51,7 +53,7 @@ describe('CannedReplyGenerator', () => {
   });
 
   it('emits tool calls, then tokens, then sources', async () => {
-    const events = await collect(gen.generate({ text: 'q', role: 'architect', modelId: 'm', signal: new AbortController().signal }));
+    const events = await collect(gen.generate({ text: 'q', role: 'architect', modelId: 'm', ...base, signal: new AbortController().signal }));
     const types = events.map((e) => e.type);
     expect(types.slice(0, 3)).toEqual(['tool_call', 'tool_call', 'tool_call']);
     expect(types.at(-1)).toBe('sources');
@@ -62,7 +64,7 @@ describe('CannedReplyGenerator', () => {
   it('stops when the signal aborts', async () => {
     const abort = new AbortController();
     const seen: ReplyEvent[] = [];
-    for await (const e of gen.generate({ text: 'q', role: 'architect', modelId: 'm', signal: abort.signal })) {
+    for await (const e of gen.generate({ text: 'q', role: 'architect', modelId: 'm', ...base, signal: abort.signal })) {
       seen.push(e);
       if (seen.length === 4) abort.abort();
     }

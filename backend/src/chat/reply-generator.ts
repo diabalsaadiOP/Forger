@@ -1,6 +1,19 @@
 import type { ToolCall } from './chat.types.js';
 
-export type ReplyInput = { text: string; role: string; modelId: string; signal: AbortSignal };
+export type ReplyProject = { id: string; name: string; repoUrl: string; personaId: string; personaName: string; personaSummary: string };
+export type ReplyHistoryMessage = { role: 'user' | 'assistant'; text: string };
+
+export type ReplyInput = {
+  /** The message being answered. */
+  text: string;
+  role: string;
+  modelId: string;
+  signal: AbortSignal;
+  teamId: string;
+  project: ReplyProject;
+  /** Last 20 messages of the conversation, oldest first; the last one is the message being answered. */
+  history: ReplyHistoryMessage[];
+};
 export type ReplyEvent =
   | { type: 'tool_call'; toolCall: ToolCall }
   | { type: 'token'; text: string }

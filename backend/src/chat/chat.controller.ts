@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Res, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { Body, Controller, Get, Logger, Param, Post, Query, Res, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -14,6 +14,8 @@ const projectId = { schema: z.string().min(1).max(200) };
 @Controller('projects/:id')
 @UsePipes(new StandardSchemaValidationPipe())
 export class ChatController {
+  private readonly logger = new Logger(ChatController.name);
+
   constructor(
     private readonly chat: ChatService,
     private readonly search: GraphSearchService,
@@ -46,8 +48,10 @@ export class ChatController {
     } catch (error) {
       // The stream is already open, so the failure travels as an event instead of a status code.
       if (!abort.signal.aborted && !res.writableEnded) {
-        res.write(sseFrame('error', { message: 'The reply failed. Try again.' }));
+        res.write(sseFrame('error', { message: 'The model could not answer. Try again.' }));
       }
+      // The real cause stays server side; it never contains the key or the prompt.
+      if (!abort.signal.aborted) this.logger.error(`Chat reply failed: ${error instanceof Error ? error.message : String(error)}`);
       if (!(error instanceof Error)) throw error;
     } finally {
       if (!res.writableEnded) res.end();

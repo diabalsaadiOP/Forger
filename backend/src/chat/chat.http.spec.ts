@@ -9,6 +9,7 @@ import { and, eq } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../app.module.js';
 import { PROJECT_VIEW, SETTINGS_READER, type ProjectView, type RoleSetup } from '../contracts/services.js';
+import { ModelRegistry } from '../ai/model-registry.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { createTestDatabase, createTestGraph, type TestDatabase, type TestGraph } from '../../test/db-test-utils.js';
@@ -19,15 +20,18 @@ import { REPLY_GENERATOR } from './reply-generator.js';
 import { seed } from './seed.js';
 
 const models = [
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Google' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview) · Google' },
   { id: 'claude-opus', label: 'Claude Opus · Anthropic' },
-  { id: 'claude-sonnet', label: 'Claude Sonnet · Anthropic' },
 ];
+const OPUS = 'gemini-3.5-flash-lite';
+const SONNET = 'gemini-3-flash-preview';
 const role = (r: RoleSetup['role'], label: string, defaultModelId: string): RoleSetup => ({ role: r, label, models, defaultModelId, pinnedSkills: [] });
 const roleSetups = [
   role('architect', '1 · Architect', 'claude-opus'),
-  role('dev', '2 · Dev', 'claude-sonnet'),
-  role('qa', '3 · QA', 'claude-sonnet'),
-  role('review', '4 · Review', 'claude-sonnet'),
+  role('dev', '2 · Dev', SONNET),
+  role('qa', '3 · QA', SONNET),
+  role('review', '4 · Review', SONNET),
 ];
 const projectView: ProjectView = {
   id: 'client-portal',
@@ -43,7 +47,7 @@ const projectView: ProjectView = {
 @Module({
   providers: [
     { provide: PROJECT_VIEW, useValue: { get: async (_t: string, id: string) => (id === 'client-portal' ? projectView : null) } },
-    { provide: SETTINGS_READER, useValue: { roleSetups: async () => roleSetups, models: async () => models } },
+    { provide: SETTINGS_READER, useValue: { roleSetups: async () => roleSetups, models: async () => models, personas: async () => [{ id: 'p1', name: 'Fullstack', summary: 'Ships features end to end.' }] } },
   ],
   exports: [PROJECT_VIEW, SETTINGS_READER],
 })
@@ -71,6 +75,8 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
   let app: INestApplication;
   let finished: boolean[];
   let graphRead: Neo4jService['read'];
+  // The real registry logic with a fake key: never calls Google.
+  let registry = new ModelRegistry({ get: () => 'fake-key' } as never);
   const generator = new CannedReplyGenerator();
   const teamId = () => g.teamId;
 
@@ -96,12 +102,14 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
       .useValue(t.db)
       .overrideProvider(Neo4jService)
       .useValue({ read: (...a: Parameters<Neo4jService['read']>) => graphRead(...a), ping: async () => undefined })
+      .overrideProvider(ModelRegistry)
+      .useValue({ assertConnected: (id: string) => registry.assertConnected(id), languageModel: (id: string) => registry.languageModel(id), connectedOnly: (m: { id: string }[]) => registry.connectedOnly(m) })
       .overrideProvider(CurrentTeam)
       .useValue({ teamId: g.teamId, team: { id: g.teamId, name: 't' }, user: { name: 'u', role: 'owner' } })
       .overrideProvider(PROJECT_VIEW)
       .useValue({ get: async (_t: string, id: string) => (id === 'client-portal' ? projectView : null) })
       .overrideProvider(SETTINGS_READER)
-      .useValue({ roleSetups: async () => roleSetups, models: async () => models })
+      .useValue({ roleSetups: async () => roleSetups, models: async () => models, personas: async () => [{ id: 'p1', name: 'Fullstack', summary: 'Ships features end to end.' }] })
       .overrideProvider(REPLY_GENERATOR)
       .useValue(watched)
       .compile();
@@ -128,9 +136,9 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
         { role: 'qa', label: 'QA' },
         { role: 'review', label: 'Review' },
       ],
-      models,
+      models: models.slice(0, 2),
       defaultRole: 'architect',
-      defaultModelId: 'claude-opus',
+      defaultModelId: OPUS,
       toolsLine: '7 skills · 2 MCP servers available',
       messages: [],
     });
@@ -160,9 +168,25 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     expect(await t.db.select().from(messages)).toHaveLength(0);
   });
 
+  it('an unconnected model is a JSON 400 before any stream, and a missing key is a JSON 503; nothing is persisted', async () => {
+    const server = app.getHttpServer();
+    const url = '/api/projects/client-portal/chat';
+    const res = await request(server).post(url).send({ role: 'architect', modelId: 'claude-opus', text: 'hi' }).expect(400);
+    expect(res.headers['content-type']).toMatch(/json/);
+    expect(res.body.message).toMatch(/not connected/);
+    registry = new ModelRegistry({ get: () => undefined } as never);
+    try {
+      const no = await request(server).post(url).send({ role: 'architect', modelId: OPUS, text: 'hi' }).expect(503);
+      expect(no.headers['content-type']).toMatch(/json/);
+    } finally {
+      registry = new ModelRegistry({ get: () => 'fake-key' } as never);
+    }
+    expect(await t.db.select().from(messages)).toHaveLength(0);
+  });
+
   it('POST streams tool_call, token and done in order, and persists both messages', async () => {
     const res = await sse(
-      request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'architect', modelId: 'claude-sonnet', text: '  How are sessions handled?  ' }),
+      request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'architect', modelId: SONNET, text: '  How are sessions handled?  ' }),
     ).expect(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
     const frames = parseSse(res.body as string);
@@ -171,7 +195,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     expect(kinds.at(-1)).toBe('done');
     expect(kinds.slice(3, -1).every((k) => k === 'token')).toBe(true);
     const done = frames.at(-1)!.data;
-    expect(done).toMatchObject({ role: 'assistant', speaker: 'Architect · Claude Sonnet', text: cannedReply.text, toolCalls: cannedReply.toolCalls, sources: cannedReply.sources });
+    expect(done).toMatchObject({ role: 'assistant', speaker: 'Architect · Gemini 3 Flash (preview)', text: cannedReply.text, toolCalls: cannedReply.toolCalls, sources: cannedReply.sources });
     expect(typeof done.id).toBe('string');
 
     const thread = (await request(app.getHttpServer()).get('/api/projects/client-portal/chat').expect(200)).body;
@@ -182,11 +206,11 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     expect(thread.messages[1]).toEqual(done);
 
     // a second send continues the same conversation
-    await sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'dev', modelId: 'claude-opus', text: 'again' })).expect(200);
+    await sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'dev', modelId: OPUS, text: 'again' })).expect(200);
     expect(await t.db.select().from(conversations).where(eq(conversations.teamId, teamId()))).toHaveLength(1);
     const again = (await request(app.getHttpServer()).get('/api/projects/client-portal/chat')).body;
     expect(again.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
-    expect(again.messages[3].speaker).toBe('Dev · Claude Opus');
+    expect(again.messages[3].speaker).toBe('Dev · Gemini 3.5 Flash-Lite');
   });
 
   it('a client that disconnects mid-stream leaves the user message, no assistant message, and stops the generator', async () => {
@@ -207,7 +231,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
         },
       );
       req.on('error', () => undefined);
-      req.write(JSON.stringify({ role: 'architect', modelId: 'claude-opus', text: 'drop me' }));
+      req.write(JSON.stringify({ role: 'architect', modelId: OPUS, text: 'drop me' }));
       req.end();
       setTimeout(() => reject(new Error('no data')), 5000);
     });
@@ -225,7 +249,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     const thread = (await request(app.getHttpServer()).get('/api/projects/client-portal/chat').expect(200)).body;
     expect(thread.title).toBe('New chat');
     expect(thread.messages).toEqual([]);
-    await sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'qa', modelId: 'claude-opus', text: 'mine' })).expect(200);
+    await sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'qa', modelId: OPUS, text: 'mine' })).expect(200);
     const other = await t.db.select().from(messages).where(and(eq(messages.teamId, 'other-team')));
     expect(other).toHaveLength(1);
     expect(await t.db.select().from(messages).where(eq(messages.teamId, teamId()))).toHaveLength(2);

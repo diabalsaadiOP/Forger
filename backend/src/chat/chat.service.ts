@@ -11,12 +11,14 @@ import {
   type RoleSetup,
   type SettingsReader,
 } from '../contracts/services.js';
+import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
+import { ModelRegistry } from '../ai/model-registry.js';
 import type { Database } from '../database/database.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { conversations, messages } from './chat.schema.js';
 import type { SendMessage } from './chat.schemas.js';
 import type { ChatMessage, ToolCall } from './chat.types.js';
-import { REPLY_GENERATOR, type ReplyGenerator } from './reply-generator.js';
+import { REPLY_GENERATOR, type ReplyGenerator, type ReplyHistoryMessage, type ReplyProject } from './reply-generator.js';
 
 export type ChatThread = {
   project: ProjectView;
@@ -34,7 +36,7 @@ export type ChatStreamEvent =
   | { event: 'token'; data: { text: string } }
   | { event: 'done'; data: ChatMessage };
 
-export type PreparedSend = { teamId: string; projectId: string; body: SendMessage; speaker: string };
+export type PreparedSend = { teamId: string; projectId: string; body: SendMessage; speaker: string; project: ReplyProject };
 
 const stripPrefix = (label: string) => label.replace(/^\d · /, '');
 type MessageRow = typeof messages.$inferSelect;
@@ -58,6 +60,7 @@ export class ChatService {
     @Inject(PROJECT_VIEW) private readonly projects: ProjectViewReader,
     @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
     @Inject(REPLY_GENERATOR) private readonly replies: ReplyGenerator,
+    private readonly models: ModelRegistry,
   ) {}
 
   async thread(projectId: string): Promise<ChatThread> {
@@ -76,14 +79,16 @@ export class ChatService {
           .where(and(eq(messages.teamId, teamId), eq(messages.conversationId, conversation.id)))
           .orderBy(asc(messages.position))
       : [];
-    const architect = roles.find((r) => r.role === 'architect');
+    const connected = this.models.connectedOnly(models);
+    const wanted = roles.find((r) => r.role === 'architect')?.defaultModelId;
+    const defaultModelId = [wanted, DEFAULT_MODEL_ID].find((id) => connected.some((m) => m.id === id)) ?? connected[0]?.id ?? '';
     return {
       project,
       title: conversation?.title ?? 'New chat',
       roles: roles.map((r) => ({ role: r.role, label: stripPrefix(r.label) })),
-      models,
+      models: connected,
       defaultRole: 'architect',
-      defaultModelId: architect?.defaultModelId ?? models[0]?.id ?? '',
+      defaultModelId,
       toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
       messages: rows.map(toMessage),
     };
@@ -92,16 +97,30 @@ export class ChatService {
   /** Everything that can fail with 404 or 400, so it happens before the stream starts. */
   async prepare(projectId: string, body: SendMessage): Promise<PreparedSend> {
     const teamId = this.currentTeam.teamId;
-    if (!(await this.projects.get(teamId, projectId))) throw new NotFoundException(`Unknown project ${projectId}`);
-    const [roles, models] = await Promise.all([
+    const view = await this.projects.get(teamId, projectId);
+    if (!view) throw new NotFoundException(`Unknown project ${projectId}`);
+    const [roles, models, personas] = await Promise.all([
       this.settings.roleSetups(teamId, projectId),
       this.settings.models(teamId, projectId),
+      this.settings.personas(teamId, projectId),
     ]);
     const role = roles.find((r) => r.role === body.role);
     if (!role) throw new BadRequestException(`Unknown role ${body.role} for this project`);
     const model = models.find((m) => m.id === body.modelId);
     if (!model) throw new BadRequestException(`Unknown model ${body.modelId} for this project`);
-    return { teamId, projectId, body, speaker: `${stripPrefix(role.label)} · ${model.label.split(' · ')[0]}` };
+    // 400 for a model that is not connected, 503 when the key is missing: both before the stream opens.
+    this.models.assertConnected(body.modelId);
+    this.models.languageModel(body.modelId);
+    const persona = personas.find((p) => p.id === view.persona.id);
+    const project: ReplyProject = {
+      id: view.id,
+      name: view.name,
+      repoUrl: view.repoUrl,
+      personaId: view.persona.id,
+      personaName: view.persona.name,
+      personaSummary: persona?.summary ?? '',
+    };
+    return { teamId, projectId, body, project, speaker: `${stripPrefix(role.label)} · ${model.label.split(' · ')[0]}` };
   }
 
   /**
@@ -110,13 +129,14 @@ export class ChatService {
    * message is NOT written, so there is never a half-written reply; the user message stays.
    */
   async *send(prepared: PreparedSend, signal: AbortSignal): AsyncGenerator<ChatStreamEvent> {
-    const { teamId, projectId, body, speaker } = prepared;
+    const { teamId, projectId, body, speaker, project } = prepared;
     const conversationId = await this.saveUserMessage(teamId, projectId, body.text);
+    const history = await this.recentMessages(teamId, conversationId);
 
     const toolCalls: ToolCall[] = [];
     let sources: string[] = [];
     let text = '';
-    for await (const e of this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal })) {
+    for await (const e of this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal, teamId, project, history })) {
       if (signal.aborted) return;
       if (e.type === 'tool_call') {
         toolCalls.push(e.toolCall);
@@ -146,6 +166,17 @@ export class ChatService {
       await tx.update(conversations).set({ updatedAt: new Date() }).where(and(eq(conversations.teamId, teamId), eq(conversations.id, conversationId)));
     });
     yield { event: 'done', data: message };
+  }
+
+  /** Last 20 messages, oldest first. */
+  private async recentMessages(teamId: string, conversationId: string): Promise<ReplyHistoryMessage[]> {
+    const rows = await this.db
+      .select({ role: messages.role, text: messages.text })
+      .from(messages)
+      .where(and(eq(messages.teamId, teamId), eq(messages.conversationId, conversationId)))
+      .orderBy(desc(messages.position))
+      .limit(20);
+    return rows.reverse().map((r) => ({ role: r.role as ReplyHistoryMessage['role'], text: r.text }));
   }
 
   private latestConversation(teamId: string, projectId: string) {
