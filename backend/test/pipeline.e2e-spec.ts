@@ -1,0 +1,342 @@
+import type { INestApplication } from '@nestjs/common';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import { Test } from '@nestjs/testing';
+import { eq } from 'drizzle-orm';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { ModelRegistry } from '../src/ai/model-registry.js';
+import { AppModule } from '../src/app.module.js';
+import { SETTINGS_READER, type RoleSetup, type SettingsReader } from '../src/contracts/services.js';
+import { Neo4jService } from '../src/graph/neo4j.service.js';
+import { PipelineService } from '../src/pipeline/pipeline.service.js';
+import * as projectsSchema from '../src/projects/projects.schema.js';
+import { seed } from '../src/projects/seed.js';
+import * as runsSchema from '../src/runs/runs.schema.js';
+import { runs } from '../src/runs/runs.schema.js';
+import { CurrentTeam } from '../src/session/current-team.js';
+import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
+import { happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
+
+// The real AppModule on a throwaway schema, ModelRegistry returning a scripted mock model: no Google calls.
+const flash = 'gemini-3.5-flash-lite';
+const models = [
+  { id: flash, label: 'Gemini 3.5 Flash-Lite · Google' },
+  { id: 'gpt', label: 'GPT · OpenAI' },
+];
+const roles: RoleSetup[] = (['architect', 'dev', 'qa', 'review'] as const).map((role) => ({ role, label: role, models, defaultModelId: flash, pinnedSkills: ['ponytail'] }));
+const settingsDouble: SettingsReader = {
+  counts: async () => ({ skills: 1, mcpServers: 0 }),
+  runTools: async () => ({ skills: { total: 1, team: 1, project: 0 }, mcpServers: [], needsApproval: [] }),
+  personas: async () => [{ id: 'enterprise-saas', name: 'Enterprise SaaS', summary: 'Formal tone. Tokens only. No inline styles.' }],
+  roleSetups: async () => roles,
+  models: async () => models,
+};
+const body = { request: 'Add dark mode', personaId: 'enterprise-saas', models: { architect: flash, dev: flash, qa: flash, review: flash } };
+
+describe('Agent pipeline (e2e, scripted model)', () => {
+  let t: TestDatabase;
+  let g: TestGraph;
+  let pool: Pool;
+  let db: NodePgDatabase;
+  let app: INestApplication<App>;
+  let pipeline: PipelineService;
+  let graphDown = false;
+  let script: Script = happy;
+  const mock = scriptedModel(() => script);
+  const http = () => request(app.getHttpServer());
+
+  const get = async (id: string) => (await http().get(`/api/runs/${id}`).expect(200)).body;
+  const waitFor = async (id: string, status: string) => {
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const run = await get(id);
+      if (run.status === status) return run;
+      if (Date.now() > deadline) throw new Error(`run ${id} stayed ${run.status} (${run.stage}), expected ${status}`);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  };
+  const startRun = async () => (await http().post('/api/projects/client-portal/runs').send(body).expect(201)).body.runId as string;
+  /** Start and wait for the gate. */
+  const toGate = async () => {
+    const id = await startRun();
+    await waitFor(id, 'waiting');
+    return id;
+  };
+  const reset = (next: Script = happy) => {
+    script = next;
+    for (const k of Object.keys(mock.calls) as Role[]) mock.calls[k] = 0;
+    mock.prompts.length = 0;
+  };
+  const nodes = (kind: string, runId: string) =>
+    g.graph.read<{ id: string; title: string; summary: string; kind: string; runId: string; projectId: string }>(
+      g.teamId,
+      `MATCH (n:${kind} {teamId: $teamId, runId: $runId}) RETURN n.id AS id, n.title AS title, n.summary AS summary, n.kind AS kind, n.runId AS runId, n.projectId AS projectId ORDER BY id`,
+      { runId },
+    );
+
+  beforeAll(async () => {
+    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema });
+    g = createTestGraph('pipeline');
+    const direct = loadTestEnv().DATABASE_URL.replace('-pooler', '');
+    pool = new Pool({ connectionString: direct, max: 6, options: `-c search_path=${t.schemaName}` });
+    db = drizzle({ client: pool });
+    const graph = {
+      read: (...a: Parameters<Neo4jService['read']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.read(...a)),
+      write: (...a: Parameters<Neo4jService['write']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.write(...a)),
+    };
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(ModelRegistry)
+      .useValue(Object.assign(new ModelRegistry({ get: () => 'k' } as never), { languageModel: () => mock.model }))
+      .overrideProvider(SETTINGS_READER)
+      .useValue(settingsDouble)
+      .overrideProvider(getDrizzleToken())
+      .useValue(db)
+      .overrideProvider(Neo4jService)
+      .useValue(graph)
+      .overrideProvider(CurrentTeam)
+      .useValue({ teamId: g.teamId, team: { id: g.teamId, name: 'Test team' }, user: { name: 'Diab', role: 'owner' } })
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.init();
+    pipeline = app.get(PipelineService);
+    await seed(db, g.teamId);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    // the nodes of this unique test team carry no testRun tag by design: tag them, then delete by tag
+    await g.graph.write(g.teamId, 'MATCH (n {teamId: $teamId}) SET n.testRun = $testRun', { testRun: g.testRun });
+    await g.cleanup();
+    await pool.end();
+    await t.teardown();
+  }, 60_000);
+
+  beforeEach(() => reset());
+
+  it('start returns at once; the Architect plan arrives with persona check, layers, tool calls and graph nodes', async () => {
+    reset(async (role, call, signal) => {
+      if (role === 'architect' && call === 1) return { toolCall: { query: 'dark mode' } };
+      if (role === 'architect') await waitOrAbort(150, signal);
+      return happy(role, call, signal);
+    });
+    const id = await startRun();
+    expect(await get(id)).toMatchObject({ status: 'running', stage: 'Architect', branchPushed: false });
+    const run = await waitFor(id, 'waiting');
+    expect(run.stage).toBe('Approval gate');
+    expect(run.stages.map((s: { state: string }) => s.state)).toEqual(['done', 'gate', 'pending', 'pending', 'pending']);
+    expect(run.stages[0].meta).toMatch(/^\d+s$/);
+    expect(run.plan).toMatchObject({
+      model: 'Gemini 3.5 Flash-Lite',
+      personaCheck: '2 of 3 rules pass',
+      approach: plan.approach,
+      changes: plan.changes,
+      decision: plan.decision,
+      toolCalls: ['graph_search “dark mode”'],
+      toolCallTotal: 1,
+    });
+    expect(run.plan.tokens).toMatch(/tokens$/);
+    expect(run.plan.promptLayers.map((l: { kind: string }) => l.kind)).toEqual(['fixed', 'fixed', 'persona', 'generated']);
+    expect(run.plan.promptLayers[1].label).toBe('2 · Architect role');
+    const artifacts = await nodes('Artifact', id);
+    expect(artifacts).toEqual([{ id: `${id}-plan`, title: 'Plan: Add dark mode', summary: plan.approach, kind: 'plan', runId: id, projectId: 'client-portal' }]);
+    expect(await nodes('Decision', id)).toEqual([expect.objectContaining({ id: `${id}-decision`, kind: 'decision', title: plan.decision.title, runId: id })]);
+    // untrusted data stays in delimited blocks
+    expect(mock.prompts[0]).toContain('<request>');
+  });
+
+  it('approve drives Dev, QA and Review to done with a filled, honest result', async () => {
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({ note: 'keep it small' }).expect(200);
+    const run = await waitFor(id, 'done');
+    expect(run).toMatchObject({ stage: 'Done', branchPushed: false });
+    expect(run.notice).toBeUndefined();
+    expect(run.stages.every((s: { state: string }) => s.state === 'done')).toBe(true);
+    expect(run.stages[1].meta).toBe('Diab');
+    expect(run.result.files).toEqual([
+      { path: 'src/settings/theme-toggle.tsx', added: 3, removed: 0 },
+      { path: 'src/layout.tsx', added: 2, removed: 1 },
+    ]);
+    expect(run.result).toMatchObject({ sendBacks: 0, qa: { headline: expect.stringMatching(/^Desk check .*no tests were run/) } });
+    expect(run.result.minutes).toBeGreaterThanOrEqual(1);
+    expect(run.result.review.headline).toContain('Approved with one note');
+    expect(JSON.stringify(run.result)).not.toMatch(/tests? pass|pushed/i);
+    expect(run.result.graph[0]).toBe('Saved to the knowledge graph: 4 artifacts');
+    expect(mock.prompts.some((p) => p.includes('Note from the approver: keep it small'))).toBe(true);
+    const artifacts = await nodes('Artifact', id);
+    expect(artifacts.map((a) => a.kind).sort()).toEqual(['patch', 'plan', 'review', 'test-report']);
+    expect(artifacts.every((a) => a.projectId === 'client-portal' && a.title && a.summary)).toBe(true);
+    const runNode = await g.graph.read<{ status: string; title: string }>(g.teamId, 'MATCH (r:Run {id: $id, teamId: $teamId}) RETURN r.status AS status, r.title AS title', { id });
+    expect(runNode).toEqual([{ status: 'done', title: 'Add dark mode' }]);
+  });
+
+  it('a failing QA sends work back once, then succeeds (Dev shows 2 attempts, QA the note)', async () => {
+    reset((role, call, s) => (role === 'qa' && call === 1 ? qaFail : happy(role, call, s)));
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'done');
+    expect(mock.calls.dev).toBe(2);
+    expect(run.result.sendBacks).toBe(1);
+    expect(run.result.qa.detail).toContain('Passed on attempt 2 after 1 send-back');
+    expect(run.stages[2]).toMatchObject({ label: 'Dev', meta: '2 attempts' });
+    expect(run.stages[3].note).toEqual({ text: 'sent back once', tone: 'warn' });
+    // the second Dev prompt carries the QA feedback and the previous patch
+    const devPrompt = mock.prompts.filter((p) => p.includes('Role: Dev.'))[1]!;
+    expect(devPrompt).toContain('null check missing');
+    expect(devPrompt).toContain('previous_patch');
+  });
+
+  it('Review can send work back too', async () => {
+    reset((role, call, s) => (role === 'review' && call === 1 ? reviewChanges : happy(role, call, s)));
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'done');
+    expect(mock.calls.dev).toBe(2);
+    expect(run.stages[4].note).toEqual({ text: 'sent back once', tone: 'warn' });
+    expect(run.stages[3].note).toBeUndefined();
+  });
+
+  it('a QA that keeps failing ends failed after 2 send-backs with a clear notice', async () => {
+    reset((role, call, s) => (role === 'qa' ? qaFail : happy(role, call, s)));
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'failed');
+    expect(mock.calls.dev).toBe(3);
+    expect(run.stage).toBe('Failed');
+    expect(run.notice).toBe('QA still failing after 2 send-backs (3 attempts): needs a human.');
+    expect(run.stages.find((s: { label: string }) => s.label === 'QA').note).toEqual({ text: 'failed', tone: 'bad' });
+    expect(run).not.toHaveProperty('result');
+  });
+
+  it('reject runs the Architect again with the reason and the previous plan', async () => {
+    const id = await toGate();
+    const res = await http().post(`/api/runs/${id}/reject`).send({ reason: 'Too broad, drop the layout change' }).expect(200);
+    expect(res.body).toMatchObject({ status: 'running', stage: 'Architect', notice: 'Sent back to Architect: Too broad, drop the layout change' });
+    const run = await waitFor(id, 'waiting');
+    expect(run.notice).toBeUndefined();
+    expect(mock.calls.architect).toBe(2);
+    const second = mock.prompts.filter((p) => p.includes('Role: Architect.'))[1]!;
+    expect(second).toContain('Too broad, drop the layout change');
+    expect(second).toContain('previous_plan');
+    expect(second).toContain('ThemeToggle');
+  });
+
+  it('cancel during a running stage aborts the model call and the worker never overwrites it', async () => {
+    let aborted = false;
+    reset(async (role, call, signal) => {
+      if (role === 'dev') {
+        await waitOrAbort(60_000, signal).catch((e) => {
+          aborted = true;
+          throw e;
+        });
+      }
+      return happy(role, call, signal);
+    });
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    for (let i = 0; i < 100 && mock.calls.dev === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(mock.calls.dev).toBe(1);
+    const res = await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    expect(res.body).toMatchObject({ status: 'cancelled', stage: 'Cancelled' });
+    await pipeline.whenIdle();
+    expect(aborted).toBe(true);
+    const run = await get(id);
+    expect(run).toMatchObject({ status: 'cancelled', stage: 'Cancelled' });
+    expect(run).not.toHaveProperty('result');
+    expect(mock.calls.qa).toBe(0);
+  });
+
+  it('cancel works while waiting at the gate', async () => {
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    expect((await get(id)).status).toBe('cancelled');
+  });
+
+  it('a model error ends the run failed with a safe notice and the stage marked', async () => {
+    reset((role, call, s) => {
+      if (role === 'dev') throw new Error('provider exploded: key AIzaSySECRET123 at https://internal.example');
+      return happy(role, call, s);
+    });
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'failed');
+    expect(run.stage).toBe('Failed');
+    expect(run.notice).toMatch(/^The Dev agent could not finish/);
+    expect(JSON.stringify(run)).not.toMatch(/AIza|SECRET|exploded|internal\.example/);
+    expect(run.stages[2]).toMatchObject({ label: 'Dev', state: 'done', note: { text: 'failed', tone: 'bad' } });
+  });
+
+  it('an Architect error fails the run too', async () => {
+    reset((role, call, s) => {
+      if (role === 'architect') throw new Error('boom');
+      return happy(role, call, s);
+    });
+    const run = await waitFor(await startRun(), 'failed');
+    expect(run.notice).toMatch(/^The Architect agent could not finish/);
+    expect(run).not.toHaveProperty('plan');
+  });
+
+  it('an unconnected model is a 400 and nothing is created', async () => {
+    const before = await db.select({ id: runs.id }).from(runs);
+    const res = await http()
+      .post('/api/projects/client-portal/runs')
+      .send({ ...body, models: { ...body.models, dev: 'gpt' } })
+      .expect(400);
+    expect(res.body.message).toContain('not connected');
+    expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(before.length);
+  });
+
+  it('approving while the Architect is still running is 409', async () => {
+    reset(async (role, call, signal) => {
+      if (role === 'architect') await waitOrAbort(300, signal);
+      return happy(role, call, signal);
+    });
+    const id = await startRun();
+    const res = await http().post(`/api/runs/${id}/approve`).send({}).expect(409);
+    expect(res.body.message).toBe('This run is running and can no longer be changed.');
+    await waitFor(id, 'waiting');
+  });
+
+  it('two simultaneous approves: one 200, one 409, and Dev runs once', async () => {
+    const id = await toGate();
+    const res = await Promise.all([http().post(`/api/runs/${id}/approve`).send({}), http().post(`/api/runs/${id}/approve`).send({})]);
+    expect(res.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
+    await waitFor(id, 'done');
+    expect(mock.calls.dev).toBe(1);
+  });
+
+  it('restart recovery fails runs left running with no worker, and leaves others alone', async () => {
+    const waiting = await toGate();
+    const [row] = await db.select().from(runs).where(eq(runs.id, waiting));
+    const orphan = 'run-orphan';
+    await db.insert(runs).values({ ...row!, id: orphan, status: 'running', stage: 'QA', stages: [...row!.stages.slice(0, 3), { label: 'QA', state: 'current', meta: 'running' }, row!.stages[4]!] });
+    expect(await pipeline.recoverInterrupted()).toBeGreaterThanOrEqual(1);
+    const run = await get(orphan);
+    expect(run).toMatchObject({ status: 'failed', stage: 'Failed', notice: 'The server restarted while this run was in progress.' });
+    expect((await get(waiting)).status).toBe('waiting');
+    expect(await pipeline.recoverInterrupted()).toBe(0); // nothing left to recover (the seeded running runs were failed above)
+  });
+
+  it('a graph outage never fails a run and result.graph says so', async () => {
+    graphDown = true;
+    try {
+      const id = await toGate();
+      await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+      const run = await waitFor(id, 'done');
+      expect(run.result.graph).toEqual(['The knowledge graph was unavailable: nothing from this run was saved']);
+    } finally {
+      graphDown = false;
+    }
+  });
+
+  it('seeded runs without artifacts still render and can be approved from their stored plan', async () => {
+    const seeded = await get('run-142');
+    expect(seeded).toMatchObject({ status: 'waiting', branchPushed: false });
+    await http().post('/api/runs/run-142/approve').send({}).expect(200);
+    const run = await waitFor('run-142', 'done');
+    expect(run.result.files).toHaveLength(patch.files.length);
+    expect(qaPass.testsRun).toBe(false);
+  });
+});

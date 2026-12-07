@@ -5,6 +5,7 @@ import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { HealthModule } from './health/health.module.js';
+import { PipelineModule } from './pipeline/pipeline.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SessionModule } from './session/session.module.js';
@@ -21,6 +22,7 @@ import { SettingsModule } from './settings/settings.module.js';
     HealthModule,
     ProjectsModule,
     RunsModule,
+    PipelineModule,
     SettingsModule,
     ChatModule,
   ],

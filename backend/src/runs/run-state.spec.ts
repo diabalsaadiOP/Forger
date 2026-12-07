@@ -1,24 +1,42 @@
 import { ConflictException } from '@nestjs/common';
-import { approve, cancel, initialStages, reject } from './run-state.js';
+import { approve, cancel, waitingStages, reject } from './run-state.js';
 import { rejectSchema, startRunSchema } from './runs.schemas.js';
 import type { RunStatus } from './runs.types.js';
 
-const run = (status: RunStatus) => ({ status, stages: initialStages() });
+const run = (status: RunStatus) => ({ status, stages: waitingStages() });
 const models = { architect: 'a', dev: 'b', qa: 'c', review: 'd' };
 
 describe('run state machine', () => {
   it('approve moves a waiting run to Dev and records the note', () => {
     const next = approve(run('waiting'), 'use the portal kit', 'Diab');
-    expect(next).toMatchObject({ status: 'running', stage: 'Dev', notice: 'Note passed to Dev: use the portal kit' });
-    expect(next.stages.find((s) => s.label === 'Approve plan')).toEqual({ label: 'Approve plan', state: 'done', meta: 'Diab' });
-    expect(next.stages.find((s) => s.label === 'Dev')).toMatchObject({ state: 'current', meta: 'running' });
+    expect(next).toMatchObject({
+      status: 'running',
+      stage: 'Dev',
+      notice: 'Note passed to Dev: use the portal kit',
+    });
+    expect(next.stages.find((s) => s.label === 'Approve plan')).toEqual({
+      label: 'Approve plan',
+      state: 'done',
+      meta: 'Diab',
+    });
+    expect(next.stages.find((s) => s.label === 'Dev')).toMatchObject({
+      state: 'current',
+      meta: 'running',
+    });
     expect(approve(run('waiting'), undefined, 'Diab').notice).toBeNull();
   });
 
   it('reject sends a waiting run back to the Architect', () => {
     const next = reject(run('waiting'), 'too broad');
-    expect(next).toMatchObject({ status: 'running', stage: 'Architect', notice: 'Sent back to Architect: too broad' });
-    expect(next.stages.find((s) => s.label === 'Architect')).toMatchObject({ state: 'current', meta: 'revising' });
+    expect(next).toMatchObject({
+      status: 'running',
+      stage: 'Architect',
+      notice: 'Sent back to Architect: too broad',
+    });
+    expect(next.stages.find((s) => s.label === 'Architect')).toMatchObject({
+      state: 'current',
+      meta: 'revising',
+    });
     expect(next.stages.find((s) => s.label === 'Approve plan')?.state).toBe('pending');
   });
 

@@ -1,29 +1,21 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import {
-  PROJECT_LOOKUP,
-  PROJECT_VIEW,
-  SETTINGS_READER,
-  type ProjectLookup,
-  type ProjectRecord,
-  type ProjectViewReader,
-  type SettingsReader,
-} from '../contracts/services.js';
+import { PROJECT_LOOKUP, PROJECT_VIEW, SETTINGS_READER, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
+import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
+import { ModelRegistry } from '../ai/model-registry.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
+import { PipelineService } from '../pipeline/pipeline.service.js';
+import { RunGraph } from '../pipeline/run-graph.js';
 import { CurrentTeam } from '../session/current-team.js';
-import { approve, cancel, initialStages, reject, type RunTransition } from './run-state.js';
+import { approve, cancel, reject, startStages, type RunTransition } from './run-state.js';
 import { runCounters, runs } from './runs.schema.js';
 import type { StartRun } from './runs.schemas.js';
 import type { RunDetail, RunSummary } from './runs.types.js';
 
 const GRAPH_TIMEOUT_MS = 3_000;
 const RECENT_LIMIT = 20;
-
-const UPSERT_RUN = `
-MERGE (r:Run {id: $id, teamId: $teamId})
-SET r.projectId = $projectId, r.request = $request, r.status = $status, r.branch = $branch, r.updatedAt = timestamp()`;
 
 // shortcut: "similar" is the latest runs of other projects with their decision ref, no semantic ranking, upgrade with embeddings when graph search lands
 const SIMILAR_RUNS = `
@@ -45,6 +37,9 @@ export class RunsService {
     @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
     private readonly graph: Neo4jService,
     private readonly current: CurrentTeam,
+    private readonly models: ModelRegistry,
+    private readonly pipeline: PipelineService,
+    private readonly runGraph: RunGraph,
   ) {}
 
   private get teamId() {
@@ -52,10 +47,7 @@ export class RunsService {
   }
 
   async listRecent(): Promise<RunSummary[]> {
-    const [rows, projects] = await Promise.all([
-      this.db.select().from(runs).where(eq(runs.teamId, this.teamId)).orderBy(desc(runs.startedAt)).limit(RECENT_LIMIT),
-      this.projects.list(this.teamId),
-    ]);
+    const [rows, projects] = await Promise.all([this.db.select().from(runs).where(eq(runs.teamId, this.teamId)).orderBy(desc(runs.startedAt)).limit(RECENT_LIMIT), this.projects.list(this.teamId)]);
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return rows.map((r) => ({
       id: r.id,
@@ -93,7 +85,7 @@ export class RunsService {
       nextBranch: `forger/run-${(last[0]?.last ?? 0) + 1}`,
       // the project's own persona first, so it is the default
       personas: [...personas].sort((a, b) => Number(b.id === project.personaId) - Number(a.id === project.personaId)),
-      roles,
+      roles: this.connectedRoles(roles),
       tools,
       similarRuns,
     };
@@ -107,13 +99,17 @@ export class RunsService {
     for (const setup of roles) {
       const chosen = input.models[setup.role];
       if (!setup.models.some((m) => m.id === chosen)) throw new BadRequestException(`Unknown model "${chosen}" for the ${setup.role} role.`);
+      this.models.assertConnected(chosen); // 400 before anything is created
     }
 
     // One atomic statement allocates the number: concurrent starts serialize on the counter row.
     const [counter] = await this.db
       .insert(runCounters)
       .values({ teamId: this.teamId, last: 1 })
-      .onConflictDoUpdate({ target: runCounters.teamId, set: { last: sql`${runCounters.last} + 1` } })
+      .onConflictDoUpdate({
+        target: runCounters.teamId,
+        set: { last: sql`${runCounters.last} + 1` },
+      })
       .returning({ last: runCounters.last });
     const id = `run-${counter!.last}`;
     const [row] = await this.db
@@ -123,30 +119,60 @@ export class RunsService {
         id,
         projectId: project.id,
         request: input.request,
-        status: 'waiting',
-        stage: 'Approval gate',
+        status: 'running',
+        stage: 'Architect',
         branch: `forger/${id}`,
         personaName: persona.name,
         startedBy: this.current.user.name,
         startedAt: new Date(),
-        stages: initialStages(),
-        // shortcut: no plan until the Architect agent runs (M5)
+        stages: startStages(),
+        models: input.models,
+        artifacts: {
+          personaId: persona.id,
+          workMs: 0,
+          senders: [],
+          graphSaved: [],
+        },
       })
       .returning();
     await this.syncGraph(row!);
+    this.pipeline.launchPlan(this.teamId, id); // the Architect runs in the background
     return { runId: id };
   }
 
-  approve(id: string, note: string | undefined) {
-    return this.transition(id, (r) => approve(r, note, this.current.user.name));
+  async approve(id: string, note: string | undefined) {
+    const detail = await this.transition(id, (r) => approve(r, note, this.current.user.name));
+    this.pipeline.launchBuild(this.teamId, id, note);
+    return detail;
   }
 
-  reject(id: string, reason: string) {
-    return this.transition(id, (r) => reject(r, reason));
+  async reject(id: string, reason: string) {
+    const detail = await this.transition(id, (r) => reject(r, reason));
+    this.pipeline.launchPlan(this.teamId, id, reason);
+    return detail;
   }
 
-  cancel(id: string) {
-    return this.transition(id, cancel);
+  async cancel(id: string) {
+    const detail = await this.transition(id, cancel);
+    this.pipeline.abort(this.teamId, id); // stops the in-flight model call; the worker's compare-and-set cannot overwrite `cancelled`
+    return detail;
+  }
+
+  /** The pickers list only models that can run; the default is a connected one. */
+  private connectedRoles(roles: RoleSetup[]): RoleSetup[] {
+    return roles.map((r) => {
+      const models = this.models.connectedOnly(r.models);
+      return {
+        ...r,
+        models,
+        defaultModelId:
+          isConnectedModel(r.defaultModelId) && models.some((m) => m.id === r.defaultModelId)
+            ? r.defaultModelId
+            : models.some((m) => m.id === DEFAULT_MODEL_ID)
+              ? DEFAULT_MODEL_ID
+              : (models[0]?.id ?? DEFAULT_MODEL_ID),
+      };
+    });
   }
 
   /** Applies a state-machine transition; the update is conditional on the status read, so racing changes cannot both win. */
@@ -196,6 +222,7 @@ export class RunsService {
       startedAt: r.startedAt.toISOString(),
       startedBy: r.startedBy,
       stages: r.stages,
+      branchPushed: false, // shortcut: becomes true when the sandbox pushes forger/<run-id> (M5)
     };
     if (r.notice) detail.notice = r.notice;
     if (r.plan) detail.plan = r.plan;
@@ -203,24 +230,28 @@ export class RunsService {
     return detail;
   }
 
-  /** Best-effort: a graph failure or a slow graph never fails or stalls the request for more than GRAPH_TIMEOUT_MS. */
-  private async syncGraph(r: RunRow): Promise<void> {
-    const params = { id: r.id, projectId: r.projectId, request: r.request, status: r.status, branch: r.branch };
-    try {
-      await withTimeout(this.graph.write(this.teamId, UPSERT_RUN, params));
-    } catch (error) {
-      this.logger.warn(`Run ${r.id} not synced to the graph: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  private syncGraph(r: RunRow): Promise<boolean> {
+    return this.runGraph.syncRun(this.teamId, r);
   }
 
   private async similarRuns(projectId: string): Promise<{ project: string; title: string; ref?: string }[]> {
     try {
       const [rows, projects] = await Promise.all([
-        withTimeout(this.graph.read<{ projectId: string; title: string; ref: string | null }>(this.teamId, SIMILAR_RUNS, { projectId })),
+        withTimeout(
+          this.graph.read<{
+            projectId: string;
+            title: string;
+            ref: string | null;
+          }>(this.teamId, SIMILAR_RUNS, { projectId }),
+        ),
         this.projects.list(this.teamId),
       ]);
       const names = new Map(projects.map((p) => [p.id, p.name]));
-      return rows.map((r) => ({ project: names.get(r.projectId) ?? r.projectId, title: r.title, ...(r.ref ? { ref: r.ref } : {}) }));
+      return rows.map((r) => ({
+        project: names.get(r.projectId) ?? r.projectId,
+        title: r.title,
+        ...(r.ref ? { ref: r.ref } : {}),
+      }));
     } catch (error) {
       this.logger.warn(`Similar runs unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return [];

@@ -1,5 +1,5 @@
 import { integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
-import type { RunPlan, RunResult, RunStage, RunStatus } from './runs.types.js';
+import type { RunArtifacts, RunPlan, RunResult, RunStage, RunRole, RunStatus } from './runs.types.js';
 
 export const runs = pgTable(
   'runs',
@@ -18,6 +18,11 @@ export const runs = pgTable(
     notice: text('notice'),
     plan: jsonb('plan').$type<RunPlan>(),
     result: jsonb('result').$type<RunResult>(),
+    /** The model chosen per role, stored at start so later settings changes never alter a past run. */
+    models: jsonb('models').$type<Record<RunRole, string>>(),
+    artifacts: jsonb('artifacts').$type<RunArtifacts>(),
+    /** Dev attempts so far (send-backs = attempts - 1). */
+    attempts: integer('attempts').notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.teamId, t.id] })],
 );

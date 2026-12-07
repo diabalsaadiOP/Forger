@@ -105,6 +105,7 @@ export type RunDetail = {
   notice?: string;
   plan?: RunPlan;
   result?: RunResult; // set when done
+  branchPushed?: boolean; // always false until the sandbox pushes the branch
 };
 
 export type ToolCall = { name: string; input: string; result: string };
