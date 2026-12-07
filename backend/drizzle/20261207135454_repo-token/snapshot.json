@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "fcec0c15-d2c2-4f2d-b825-6bd9a4eb9965",
+  "prevIds": [
+    "5a33f44b-06cb-47f0-ab35-7a20fc0d29cc"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "projects",
+        "repo_token_encrypted"
+      ],
+      "writes": [
+        "s|col|public.projects.repo_token_encrypted",
+        "n|col|public.projects.repo_token_encrypted",
+        "e|col|public.projects.repo_token_encrypted"
+      ],
+      "reads": [
+        "n|tbl|public.projects",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "projects",
+        "name": "repo_token_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}
