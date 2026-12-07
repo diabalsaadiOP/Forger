@@ -14,9 +14,11 @@ import { projects } from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
+import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { happy, scriptedModel, type Role, type Script } from './scripted-model.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
+import { FakeSandboxService } from './fake-sandbox.js';
 
 // Real AppModule on a throwaway Postgres schema, a test double for SETTINGS_READER, Aura for the Run nodes.
 const models = [
@@ -100,6 +102,8 @@ describe('Projects and runs (e2e)', () => {
       .useValue(db)
       .overrideProvider(Neo4jService)
       .useValue(graph)
+      .overrideProvider(SandboxService)
+      .useValue(new FakeSandboxService()) // no containers and no clone from GitHub in these tests: runs take the text-only path
       .overrideProvider(CurrentTeam)
       .useValue({ teamId: g.teamId, team: { id: g.teamId, name: 'Test team' }, user: { name: 'Diab', role: 'owner' } })
       .compile();
