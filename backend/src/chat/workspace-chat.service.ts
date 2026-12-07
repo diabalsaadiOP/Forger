@@ -1,0 +1,103 @@
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { CONNECTED_MODELS, DEFAULT_MODEL_ID } from '../ai/connected-models.js';
+import { ModelRegistry } from '../ai/model-registry.js';
+import { PROJECT_LOOKUP, PROJECT_VIEW, type ModelOption, type ProjectLookup, type ProjectViewReader } from '../contracts/services.js';
+import { CurrentTeam } from '../session/current-team.js';
+import { buildWorkspacePrompt } from './chat-prompt.js';
+import { SourceCollector } from './chat-sources.js';
+import { chatTools } from './chat-tools.js';
+import { ChatService, type ChatStreamEvent } from './chat.service.js';
+import type { WorkspaceSend } from './chat.schemas.js';
+import type { ChatMessage } from './chat.types.js';
+import { GraphSearchService } from './graph-search.service.js';
+import type { ReplyEvent, ReplyHistoryMessage } from './reply-generator.js';
+import { streamReply } from './reply-stream.js';
+
+/** Matches `WorkspaceChatThread` in frontend/src/lib/api/types.ts. */
+export type WorkspaceChatThread = {
+  title: string;
+  models: ModelOption[];
+  defaultModelId: string;
+  messages: ChatMessage[];
+  /** For the scope select. */
+  projects: { id: string; name: string }[];
+  toolsLine: string;
+};
+
+export type PreparedWorkspaceSend = { teamId: string; body: WorkspaceSend; scope?: { id: string; name: string }; speaker: string };
+
+/** The chat that is not tied to a project: it answers from the knowledge graph of the whole team (or one project) and shows its sources. */
+@Injectable()
+export class WorkspaceChatService {
+  constructor(
+    private readonly chat: ChatService,
+    private readonly graph: GraphSearchService,
+    private readonly currentTeam: CurrentTeam,
+    private readonly models: ModelRegistry,
+    @Inject(PROJECT_LOOKUP) private readonly lookup: ProjectLookup,
+    @Inject(PROJECT_VIEW) private readonly view: ProjectViewReader,
+  ) {}
+
+  async thread(): Promise<WorkspaceChatThread> {
+    const teamId = this.currentTeam.teamId;
+    const [projects, [conversation]] = await Promise.all([this.lookup.list(teamId), this.chat.latestConversation(teamId, null)]);
+    const connected = Object.entries(CONNECTED_MODELS).map(([id, label]) => ({ id, label }));
+    return {
+      title: conversation?.title ?? 'New chat',
+      models: connected,
+      defaultModelId: DEFAULT_MODEL_ID,
+      messages: conversation ? await this.chat.messagesOf(teamId, conversation.id) : [],
+      projects: projects.map((p) => ({ id: p.id, name: p.name })),
+      toolsLine: `Searches the knowledge graph of ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}. No web search.`,
+    };
+  }
+
+  /** Everything that can fail with 404, 400 or 503, so it happens before the stream starts. */
+  async prepare(body: WorkspaceSend): Promise<PreparedWorkspaceSend> {
+    const teamId = this.currentTeam.teamId;
+    let scope: PreparedWorkspaceSend['scope'];
+    if (body.projectId) {
+      const project = await this.lookup.findById(teamId, body.projectId);
+      if (!project) throw new NotFoundException(`Unknown project ${body.projectId}`);
+      scope = { id: project.id, name: project.name };
+    }
+    this.models.assertConnected(body.modelId); // 400
+    this.models.languageModel(body.modelId); // 503 without a key
+    const label = CONNECTED_MODELS[body.modelId as keyof typeof CONNECTED_MODELS].split(' · ')[0];
+    return { teamId, body, scope, speaker: `Workspace · ${label}` };
+  }
+
+  async *send(prepared: PreparedWorkspaceSend, signal: AbortSignal): AsyncGenerator<ChatStreamEvent> {
+    const { teamId, body, speaker } = prepared;
+    yield* this.chat.stream({
+      teamId,
+      projectId: null,
+      newConversation: body.newConversation ?? false,
+      text: body.text,
+      speaker,
+      signal,
+      generate: (history) => this.reply(prepared, history, signal),
+    });
+  }
+
+  private async *reply({ body, scope }: PreparedWorkspaceSend, history: ReplyHistoryMessage[], signal: AbortSignal): AsyncGenerator<ReplyEvent> {
+    const collector = new SourceCollector();
+    const projectNames = await this.graph.projectNames();
+    yield* streamReply({
+      model: this.models.languageModel(body.modelId),
+      system: buildWorkspacePrompt({ teamName: this.currentTeam.team.name, projectNames: [...projectNames.values()], scopeName: scope?.name }),
+      history,
+      text: body.text,
+      tools: chatTools({ searchGraph: (q, n) => this.graph.searchTeam(q, n, scope?.id), projectNames, listProjects: () => this.listProjects(scope?.id), collector }),
+      collector,
+      signal,
+    });
+  }
+
+  private async listProjects(scopeId?: string) {
+    const teamId = this.currentTeam.teamId;
+    const all = await this.lookup.list(teamId);
+    const picked = scopeId ? all.filter((p) => p.id === scopeId) : all;
+    return Promise.all(picked.map(async (p) => ({ id: p.id, name: p.name, repoUrl: p.repoUrl, status: (await this.view.get(teamId, p.id))?.status ?? 'idle' })));
+  }
+}

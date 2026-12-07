@@ -1,3 +1,4 @@
+import type { ChatSource } from './chat-sources.js';
 import type { ToolCall } from './chat.types.js';
 
 export type ReplyProject = { id: string; name: string; repoUrl: string; personaId: string; personaName: string; personaSummary: string };
@@ -17,7 +18,7 @@ export type ReplyInput = {
 export type ReplyEvent =
   | { type: 'tool_call'; toolCall: ToolCall }
   | { type: 'token'; text: string }
-  | { type: 'sources'; sources: string[] };
+  | { type: 'sources'; sources: ChatSource[] };
 
 /** Produces an assistant reply as a stream of events. Must stop promptly when `signal` aborts. */
 export interface ReplyGenerator {

@@ -114,13 +114,31 @@ export type RunDetail = {
 
 export type ToolCall = { name: string; input: string; result: string };
 
+/**
+ * Where part of an answer came from. The server computes the list from what its tools returned (the model cannot add or edit one);
+ * `n` is the number the text cites as [n]. `href` is an internal path or absent. Mirrors ChatSource in backend/src/chat/chat-sources.ts.
+ */
+// shortcut: "web" is reserved for web research, which is not built yet
+export type ChatSource = {
+  n: number;
+  kind: "run" | "decision" | "artifact" | "project" | "web";
+  id: string;
+  title: string;
+  summary?: string;
+  projectId?: string;
+  projectName?: string;
+  href?: string;
+  /** false: the model consulted it but did not cite it in the answer. */
+  cited: boolean;
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
   speaker?: string; // assistant only, e.g. "Architect · Claude Sonnet"
   toolCalls?: ToolCall[];
-  sources?: string[];
+  sources?: (ChatSource | string)[]; // strings: messages stored before sources were structured
 };
 
 /** Everything the project chat screen needs: history plus the picker options. */
@@ -133,6 +151,17 @@ export type ChatThread = {
   defaultModelId: string;
   toolsLine: string;
   messages: ChatMessage[];
+};
+
+/** The chat that is not tied to a project (`/chat`). */
+export type WorkspaceChatThread = {
+  title: string;
+  models: ModelOption[];
+  defaultModelId: string;
+  messages: ChatMessage[];
+  /** For the scope select. */
+  projects: { id: string; name: string }[];
+  toolsLine: string;
 };
 
 export type SettingsTab = "skills" | "mcp" | "personas" | "roles" | "models";
@@ -162,6 +191,7 @@ export interface ForgerApi {
   rejectRun(runId: string, reason: string): Promise<RunDetail>;
   cancelRun(runId: string): Promise<RunDetail>;
   getChat(projectId: string): Promise<ChatThread | null>;
+  getWorkspaceChat(): Promise<WorkspaceChatThread>;
   listSettings(projectId: string, tab: SettingsTab): Promise<SettingItem[]>;
   addSkill(projectId: string, input: AddSkillInput): Promise<SettingItem>;
   setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItem>;

@@ -1,0 +1,321 @@
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { INestApplication } from '@nestjs/common';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import { Test } from '@nestjs/testing';
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { Client } from 'pg';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { ModelRegistry } from '../src/ai/model-registry.js';
+import { AppModule } from '../src/app.module.js';
+import { SETTINGS_READER } from '../src/contracts/services.js';
+import { Neo4jService } from '../src/graph/neo4j.service.js';
+import * as chatSchema from '../src/chat/chat.schema.js';
+import { conversations, messages } from '../src/chat/chat.schema.js';
+import * as projectsSchema from '../src/projects/projects.schema.js';
+import { projects } from '../src/projects/projects.schema.js';
+import * as runsSchema from '../src/runs/runs.schema.js';
+import { CurrentTeam } from '../src/session/current-team.js';
+import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
+
+// The real AppModule on a throwaway schema and tagged graph nodes; the model is a scripted mock, so no Google call is made.
+const FLASH = 'gemini-3.5-flash-lite';
+const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } };
+const finish = (unified: 'stop' | 'tool-calls') => ({ type: 'finish' as const, finishReason: { unified, raw: undefined }, usage });
+type Step = { stream: ReadableStream<any> };
+const answer = (...words: string[]): Step => ({
+  stream: simulateReadableStream({ chunks: [{ type: 'text-start', id: 't' }, ...words.map((delta) => ({ type: 'text-delta', id: 't', delta })), { type: 'text-end', id: 't' }, finish('stop')] }) as ReadableStream<any>,
+});
+const slowAnswer = (n: number): Step => ({
+  stream: simulateReadableStream({
+    chunkDelayInMs: 25,
+    chunks: [{ type: 'text-start', id: 't' }, ...Array.from({ length: n }, () => ({ type: 'text-delta', id: 't', delta: 'word ' })), { type: 'text-end', id: 't' }, finish('stop')],
+  }) as ReadableStream<any>,
+});
+const call = (toolName: string, input: object): Step => ({
+  stream: simulateReadableStream({ chunks: [{ type: 'tool-call', toolCallId: `c-${toolName}`, toolName, input: JSON.stringify(input) }, finish('tool-calls')] }) as ReadableStream<any>,
+});
+
+type Frame = { event: string; data: any };
+const parseSse = (body: string): Frame[] =>
+  body
+    .split('\n\n')
+    .filter(Boolean)
+    .map((block) => {
+      const [e, d] = block.split('\n');
+      return { event: e!.replace('event: ', ''), data: JSON.parse(d!.replace('data: ', '')) };
+    });
+const sse = (res: request.Test) =>
+  res.buffer(true).parse((r, cb) => {
+    let d = '';
+    r.on('data', (c) => (d += String(c)));
+    r.on('end', () => cb(null, d));
+  });
+
+describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)', () => {
+  let t: TestDatabase;
+  let g: TestGraph;
+  let app: INestApplication<App>;
+  let graphDown = false;
+  let queue: Step[] = [];
+  let registryKey: string | undefined = 'fake-key';
+  const mock = new MockLanguageModelV4({ doStream: async () => queue.shift() ?? answer('no script') });
+  const http = () => request(app.getHttpServer());
+  const post = (body: object) => sse(http().post('/api/chat').send(body));
+  const node = (team: string, label: string, id: string, title: string, summary: string, projectId: string, runId?: string) =>
+    g.graph.write(team, `CREATE (:${label} {teamId: $teamId, testRun: $testRun, id: $id, title: $title, summary: $summary, projectId: $projectId, runId: $runId, kind: $kind})`, {
+      testRun: g.testRun,
+      id,
+      title,
+      summary,
+      projectId,
+      runId: runId ?? null,
+      kind: label.toLowerCase(),
+    });
+
+  beforeAll(async () => {
+    t = await createTestDatabase('wschat', { ...chatSchema, ...projectsSchema, ...runsSchema });
+    g = createTestGraph('wschat');
+    const graph = {
+      read: (...a: Parameters<Neo4jService['read']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.read(...a)),
+      write: (...a: Parameters<Neo4jService['write']>) => g.graph.write(...a),
+      ping: async () => undefined,
+    };
+    const registry = () => new ModelRegistry({ get: () => registryKey } as never);
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(ModelRegistry)
+      .useValue({
+        assertConnected: (id: string) => registry().assertConnected(id),
+        connectedOnly: (m: { id: string }[]) => registry().connectedOnly(m),
+        languageModel: (id: string) => {
+          registry().languageModel(id); // 400 or 503 exactly like the real registry
+          return mock;
+        },
+      })
+      .overrideProvider(SETTINGS_READER)
+      .useValue({ counts: async () => ({ skills: 0, mcpServers: 0 }), runTools: async () => ({ skills: { total: 0, team: 0, project: 0 }, mcpServers: [], needsApproval: [] }), personas: async () => [], roleSetups: async () => [], models: async () => [] })
+      .overrideProvider(getDrizzleToken())
+      .useValue(t.db)
+      .overrideProvider(Neo4jService)
+      .useValue(graph)
+      .overrideProvider(CurrentTeam)
+      .useValue({ teamId: g.teamId, team: { id: g.teamId, name: 'Test team' }, user: { name: 'Diab', role: 'owner' } })
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.init();
+
+    await t.db.insert(projects).values([
+      { teamId: g.teamId, id: 'portal', name: 'Client Portal', repoUrl: 'https://github.com/o/portal', personaId: 'p' },
+      { teamId: g.teamId, id: 'hr-app', name: 'HR app', repoUrl: 'https://github.com/o/hr', personaId: 'p' },
+      { teamId: 'other-team', id: 'secret-project', name: 'Secret project', repoUrl: 'https://github.com/o/secret', personaId: 'p' },
+    ]);
+    await node(g.teamId, 'Run', 'run-1', 'Add idle timeout', 'Sliding session refresh', 'hr-app', 'run-1');
+    await node(g.teamId, 'Decision', 'dec-1', 'ADR-019 idle timeout', 'Thirty minutes of idle time ends a session', 'hr-app', 'run-1');
+    await node(g.teamId, 'Artifact', 'art-1', 'Idle timeout notes', 'Notes about timeouts in the portal', 'portal'); // no run: no href
+    await node('other-team', 'Run', 'other-run', 'Idle timeout of another team', 'must never show', 'secret-project', 'other-run');
+  }, 90_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await g?.cleanup();
+    await t?.teardown();
+  }, 60_000);
+
+  beforeEach(async () => {
+    queue = [];
+    graphDown = false;
+    registryKey = 'fake-key';
+    mock.doStreamCalls.length = 0;
+    await t.db.delete(messages);
+    await t.db.delete(conversations);
+  });
+
+  it('GET /api/chat on a fresh workspace is an empty "New chat" with the project list for the scope select', async () => {
+    const res = await http().get('/api/chat').expect(200);
+    expect(res.body).toEqual({
+      title: 'New chat',
+      models: [
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Google' },
+        { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview) · Google' },
+      ],
+      defaultModelId: FLASH,
+      messages: [],
+      projects: [
+        { id: 'hr-app', name: 'HR app' },
+        { id: 'portal', name: 'Client Portal' },
+      ].sort((a, b) => a.name.localeCompare(b.name)),
+      toolsLine: expect.stringContaining('2 projects'),
+    });
+  });
+
+  it('POST streams tool_call, token, done with server-computed sources; markers are validated; both messages are stored', async () => {
+    queue = [call('graph_search', { query: 'idle timeout' }), answer('Sessions end after 30 idle minutes [2]. ', 'A run added it [1]. ', 'A made-up claim [9].')];
+    const res = await post({ modelId: FLASH, text: '  How do we handle idle timeouts?  ' }).expect(200);
+    expect(res.headers['content-type']).toMatch(/text\/event-stream/);
+    const frames = parseSse(res.body as string);
+    const kinds = frames.map((f) => f.event);
+    expect(kinds[0]).toBe('tool_call');
+    expect(kinds.at(-1)).toBe('done');
+    expect(kinds.slice(1, -1).every((k) => k === 'token')).toBe(true);
+    expect(frames.filter((f) => f.event === 'done' || f.event === 'error')).toHaveLength(1);
+    expect(frames[0]!.data).toMatchObject({ name: 'graph_search', input: 'idle timeout', result: expect.stringMatching(/^3 results/) });
+
+    const done = frames.at(-1)!.data;
+    expect(done).toMatchObject({ role: 'assistant', speaker: 'Workspace · Gemini 3.5 Flash-Lite' });
+    expect(done.text).not.toContain('[9]');
+    expect(done.text).toContain('[1]');
+    expect(done.text).toContain('[2]');
+    const bySource = Object.fromEntries(done.sources.map((s: any) => [s.id, s]));
+    expect(done.sources.map((s: any) => s.n)).toEqual([1, 2, 3]);
+    expect(Object.keys(bySource).sort()).toEqual(['art-1', 'dec-1', 'run-1']);
+    expect(bySource['run-1']).toMatchObject({ kind: 'run', projectId: 'hr-app', projectName: 'HR app', href: '/projects/hr-app/runs/run-1' });
+    expect(bySource['dec-1']).toMatchObject({ kind: 'decision', href: '/projects/hr-app/runs/run-1' });
+    expect(bySource['art-1'].href).toBeUndefined();
+    expect(bySource['art-1'].projectName).toBe('Client Portal');
+    // cited vs consulted follows the numbers in the text
+    expect(done.sources.filter((s: any) => s.cited).map((s: any) => s.n).sort()).toEqual([1, 2]);
+    expect(done.sources.find((s: any) => s.n === 3).cited).toBe(false);
+    // the model saw the system prompt layers and the data block with cite numbers
+    const prompt = JSON.stringify(mock.doStreamCalls[1]!.prompt);
+    expect(prompt).toContain('Layer 3: task context');
+    expect(prompt).toContain('graph_data');
+
+    const thread = (await http().get('/api/chat').expect(200)).body;
+    expect(thread.title).toBe('How do we handle idle timeouts?');
+    expect(thread.messages).toHaveLength(2);
+    expect(thread.messages[0]).toMatchObject({ role: 'user', text: 'How do we handle idle timeouts?' });
+    expect(thread.messages[1]).toEqual(done);
+    const [row] = await t.db.select().from(conversations);
+    expect(row!.projectId).toBeNull();
+  });
+
+  it('an empty graph gives an empty sources list', async () => {
+    queue = [call('graph_search', { query: 'kubernetes operators' }), answer("Forger's knowledge graph has nothing on that yet. [1]")];
+    const frames = parseSse(((await post({ modelId: FLASH, text: 'kubernetes?' }).expect(200)).body as string));
+    const done = frames.at(-1)!;
+    expect(done.event).toBe('done');
+    expect(done.data.sources).toEqual([]);
+    expect(done.data.text).toBe("Forger's knowledge graph has nothing on that yet.");
+    expect(frames[0]!.data.result).toBe('no results');
+  });
+
+  it('never returns nodes of another team', async () => {
+    queue = [call('graph_search', { query: 'idle timeout of another team' }), answer('ok')];
+    const done = parseSse(((await post({ modelId: FLASH, text: 'x' }).expect(200)).body as string)).at(-1)!.data;
+    const ids = done.sources.map((s: any) => s.id);
+    expect(ids).not.toContain('other-run');
+    expect(JSON.stringify(done)).not.toContain('must never show');
+    expect(JSON.stringify(mock.doStreamCalls.map((c) => c.prompt))).not.toContain('must never show');
+  });
+
+  it('list_projects returns only the team projects, each a project source with an internal href', async () => {
+    queue = [call('list_projects', {}), answer('You have [1] and [2].')];
+    const frames = parseSse(((await post({ modelId: FLASH, text: 'which projects?' }).expect(200)).body as string));
+    expect(frames[0]!.data).toMatchObject({ name: 'list_projects', result: '2 results: Client Portal; HR app' });
+    const { sources } = frames.at(-1)!.data;
+    expect(sources.map((s: any) => [s.kind, s.title, s.href, s.cited])).toEqual([
+      ['project', 'Client Portal', '/projects/portal', true],
+      ['project', 'HR app', '/projects/hr-app', true],
+    ]);
+    expect(JSON.stringify(sources)).not.toContain('Secret project');
+  });
+
+  it('a projectId limits the graph tools to that project', async () => {
+    queue = [call('graph_search', { query: 'idle timeout' }), answer('Only HR [1].')];
+    const done = parseSse(((await post({ modelId: FLASH, text: 'idle?', projectId: 'hr-app' }).expect(200)).body as string)).at(-1)!.data;
+    expect(done.sources.every((s: any) => s.projectId === 'hr-app')).toBe(true);
+    expect(done.sources.map((s: any) => s.id).sort()).toEqual(['dec-1', 'run-1']);
+    expect(JSON.stringify(mock.doStreamCalls[0]!.prompt)).toContain('only the project \\"HR app\\"');
+    queue = [call('list_projects', {}), answer('one [1]')];
+    const scoped = parseSse(((await post({ modelId: FLASH, text: 'list', projectId: 'hr-app', newConversation: true }).expect(200)).body as string)).at(-1)!.data;
+    expect(scoped.sources.map((s: any) => s.title)).toEqual(['HR app']);
+  });
+
+  it('Neo4j down: the answer still arrives, with no sources', async () => {
+    graphDown = true;
+    queue = [call('graph_search', { query: 'idle timeout' }), answer('The graph is unavailable, so from general knowledge only.')];
+    const frames = parseSse(((await post({ modelId: FLASH, text: 'idle?' }).expect(200)).body as string));
+    expect(frames[0]!.data.result).toMatch(/unavailable/);
+    expect(frames.at(-1)!.event).toBe('done');
+    expect(frames.at(-1)!.data.sources).toEqual([]);
+  });
+
+  it('pre-flight errors are JSON before any stream and store nothing', async () => {
+    const bad = await http().post('/api/chat').send({ modelId: 'claude-opus', text: 'hi' }).expect(400);
+    expect(bad.headers['content-type']).toMatch(/json/);
+    expect(bad.body.message).toMatch(/not connected/);
+    await http().post('/api/chat').send({ modelId: FLASH, text: 'hi', projectId: 'nope' }).expect(404);
+    await http().post('/api/chat').send({ modelId: FLASH, text: 'hi', projectId: 'secret-project' }).expect(404); // another team's project
+    for (const body of [{ modelId: FLASH, text: '   ' }, { modelId: FLASH, text: 'x'.repeat(4001) }, { text: 'hi' }, { modelId: FLASH, text: 'hi', newConversation: 'yes' }]) {
+      const res = await http().post('/api/chat').send(body).expect(400);
+      expect(res.headers['content-type']).toMatch(/json/);
+    }
+    registryKey = undefined;
+    const noKey = await http().post('/api/chat').send({ modelId: FLASH, text: 'hi' }).expect(503);
+    expect(noKey.headers['content-type']).toMatch(/json/);
+    expect(await t.db.select().from(messages)).toHaveLength(0);
+  });
+
+  it('newConversation starts a fresh conversation and keeps the old one stored', async () => {
+    queue = [answer('one')];
+    await post({ modelId: FLASH, text: 'first chat' }).expect(200);
+    queue = [answer('two')];
+    await post({ modelId: FLASH, text: 'same chat' }).expect(200);
+    expect(await t.db.select().from(conversations)).toHaveLength(1);
+    queue = [answer('three')];
+    await post({ modelId: FLASH, text: 'second chat', newConversation: true }).expect(200);
+    expect(await t.db.select().from(conversations)).toHaveLength(2);
+    expect(await t.db.select().from(messages)).toHaveLength(6);
+    const thread = (await http().get('/api/chat').expect(200)).body;
+    expect(thread.title).toBe('second chat');
+    expect(thread.messages).toHaveLength(2);
+  });
+
+  it('a client that disconnects mid-stream keeps the user message and writes no assistant message', async () => {
+    queue = [slowAnswer(60)];
+    await app.listen(0);
+    const { port } = (app.getHttpServer() as unknown as { address(): AddressInfo }).address();
+    await new Promise<void>((resolve, reject) => {
+      const req = httpRequest({ port, path: '/api/chat', method: 'POST', headers: { 'content-type': 'application/json' } }, (res: IncomingMessage) => {
+        res.once('data', () => {
+          req.destroy();
+          resolve();
+        });
+      });
+      req.on('error', () => undefined);
+      req.write(JSON.stringify({ modelId: FLASH, text: 'drop me' }));
+      req.end();
+      setTimeout(() => reject(new Error('no data')), 8000);
+    });
+    await new Promise((r) => setTimeout(r, 600));
+    expect((await t.db.select().from(messages)).map((m) => m.role)).toEqual(['user']);
+  });
+
+  it('project chat rows and workspace rows do not mix', async () => {
+    await t.db.insert(conversations).values({ id: 'pc', teamId: g.teamId, projectId: 'portal', title: 'project chat' });
+    await t.db.insert(messages).values({ id: 'pm', teamId: g.teamId, conversationId: 'pc', role: 'user', text: 'in the project', position: 1 });
+    const thread = (await http().get('/api/chat').expect(200)).body;
+    expect(thread.title).toBe('New chat');
+    expect(thread.messages).toEqual([]);
+  });
+
+  it('wrote nothing to the public schema', async () => {
+    const env = loadTestEnv();
+    const client = new Client({ connectionString: env.DATABASE_URL.replace('-pooler', '') });
+    await client.connect();
+    try {
+      for (const table of ['conversations', 'messages']) {
+        const exists = await client.query(`select to_regclass('public.${table}') as r`);
+        if (exists.rows[0].r) {
+          const rows = await client.query(`select count(*)::int as n from public.${table} where team_id = $1`, [g.teamId]);
+          expect(rows.rows[0].n).toBe(0);
+        }
+      }
+    } finally {
+      await client.end();
+    }
+  });
+});

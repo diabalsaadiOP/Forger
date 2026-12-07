@@ -60,6 +60,7 @@ export const httpApi: ForgerApi = {
   rejectRun: (runId, reason) => post(`/runs/${encodeURIComponent(runId)}/reject`, { reason }),
   cancelRun: (runId) => post(`/runs/${encodeURIComponent(runId)}/cancel`, {}),
   getChat: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/chat`),
+  getWorkspaceChat: () => get("/chat"),
   listSettings: (projectId, tab) => get(`/projects/${encodeURIComponent(projectId)}/settings/${tab}`),
   addSkill: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/skills`, input),
   setSkillEnabled: (projectId, skillId, enabled) => post(`/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillId)}`, { enabled }),

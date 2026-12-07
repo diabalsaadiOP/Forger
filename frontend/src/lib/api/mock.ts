@@ -1,6 +1,6 @@
 import { mockRunApi, startMockRun } from "./mock-runs";
-import { cannedReply } from "../chat-stream";
-import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
+import { legacyReply } from "../chat-stream";
+import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -171,10 +171,24 @@ export const mockApi: ForgerApi = {
       messages: history
         ? [
             { id: "m1", role: "user", text: "How is session expiry handled today, and did any other project solve idle timeouts already?" },
-            { id: "m2", role: "assistant", speaker: "Architect · Claude Sonnet", ...cannedReply },
+            { id: "m2", role: "assistant", speaker: "Architect · Claude Sonnet", ...legacyReply },
           ]
         : [],
     } satisfies ChatThread;
+  },
+  async getWorkspaceChat() {
+    const list = empty() ? [] : projects();
+    return {
+      title: "New chat",
+      models: [
+        { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite · Google" },
+        { id: "gemini-3-flash-preview", label: "Gemini 3 Flash (preview) · Google" },
+      ],
+      defaultModelId: "gemini-3.5-flash-lite",
+      messages: [],
+      projects: list.map((p) => ({ id: p.id, name: p.name })),
+      toolsLine: `Searches the knowledge graph of ${list.length} ${list.length === 1 ? "project" : "projects"}. No web search.`,
+    } satisfies WorkspaceChatThread;
   },
   async listSettings(projectId, tab) {
     return structuredClone(settingsOf(projectId)[tab]);

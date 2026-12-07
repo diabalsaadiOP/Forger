@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-
-const projectTools = /\/projects\/[^/]+\/(chat|settings)(\/|$)/;
+import { chatActive, projectsActive, settingsActive } from "@/lib/nav";
 
 function Item({ href, active, children }: { href: string; active: boolean; children: ReactNode }) {
   return (
@@ -18,24 +17,34 @@ function Item({ href, active, children }: { href: string; active: boolean; child
   );
 }
 
-/** Projects: active on every project page except the project's Chat and Settings, which have their own entries. */
+/** Projects: active on every project page, a project's chat included, except its Settings, which has its own entry. */
 export function NavLink({ href, children }: { href: string; children: ReactNode }) {
   const pathname = usePathname();
   return (
-    <Item href={href} active={pathname.startsWith(href) && !projectTools.test(pathname)}>
+    <Item href={href} active={projectsActive(pathname)}>
       {children}
     </Item>
   );
 }
 
-/** Chat and Settings belong to a project: use the one being viewed, else the first project. */
-export function ProjectNavLink({ tool, fallbackProjectId, children }: { tool: "chat" | "settings"; fallbackProjectId?: string; children: ReactNode }) {
+/** The workspace chat, not tied to a project. */
+export function ChatNavLink({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  return (
+    <Item href="/chat" active={chatActive(pathname)}>
+      {children}
+    </Item>
+  );
+}
+
+/** Settings belong to a project: use the one being viewed, else the first project. */
+export function SettingsNavLink({ fallbackProjectId, children }: { fallbackProjectId?: string; children: ReactNode }) {
   const projectId = useParams<{ id?: string }>().id ?? fallbackProjectId;
   const pathname = usePathname();
   // shortcut: with no projects there is nothing to open, so link to the list; add a project picker later
-  const href = projectId ? `/projects/${projectId}/${tool}` : "/projects";
+  const href = projectId ? `/projects/${projectId}/settings` : "/projects";
   return (
-    <Item href={href} active={projectId ? pathname.startsWith(href) : false}>
+    <Item href={href} active={projectId ? settingsActive(pathname, href) : false}>
       {children}
     </Item>
   );

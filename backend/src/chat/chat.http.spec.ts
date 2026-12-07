@@ -196,7 +196,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     expect(kinds.at(-1)).toBe('done');
     expect(kinds.slice(3, -1).every((k) => k === 'token')).toBe(true);
     const done = frames.at(-1)!.data;
-    expect(done).toMatchObject({ role: 'assistant', speaker: 'Architect · Gemini 3 Flash (preview)', text: cannedReply.text, toolCalls: cannedReply.toolCalls, sources: cannedReply.sources });
+    expect(done).toMatchObject({ role: 'assistant', speaker: 'Architect · Gemini 3 Flash (preview)', text: cannedReply.text, toolCalls: cannedReply.toolCalls, sources: cannedReply.sources.map((x) => ({ ...x, cited: x.n === 1 })) });
     expect(typeof done.id).toBe('string');
 
     const thread = (await request(app.getHttpServer()).get('/api/projects/client-portal/chat').expect(200)).body;
@@ -264,7 +264,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     await seed(t.db);
     const rows = await t.db.select().from(messages);
     expect(rows).toHaveLength(2);
-    expect(rows[1]).toMatchObject({ role: 'assistant', speaker: 'Architect · Claude Sonnet', toolCalls: cannedReply.toolCalls, sources: cannedReply.sources });
+    expect(rows[1]).toMatchObject({ role: 'assistant', speaker: 'Architect · Claude Sonnet', toolCalls: cannedReply.toolCalls, sources: cannedReply.legacySources });
     expect(await t.db.select().from(conversations)).toHaveLength(1);
   });
 
@@ -285,8 +285,8 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     it('finds runs and decisions of the team, case-insensitively, across projects, with the right shape', async () => {
       const res = await request(app.getHttpServer()).get(`${url}?q=idle timeout`).expect(200);
       expect(res.body).toEqual([
-        { kind: 'decision', id: `${g.testRun}-d1`, title: 'ADR-019', summary: 'idle TIMEOUT of 30 minutes', projectId: 'hr-app' },
-        { kind: 'run', id: `${g.testRun}-r1`, title: 'Add Idle Timeout', summary: 'sliding refresh', projectId: 'hr-app' },
+        { kind: 'decision', id: `${g.testRun}-d1`, title: 'ADR-019', summary: 'idle TIMEOUT of 30 minutes', projectId: 'hr-app', runId: '' },
+        { kind: 'run', id: `${g.testRun}-r1`, title: 'Add Idle Timeout', summary: 'sliding refresh', projectId: 'hr-app', runId: `${g.testRun}-r1` },
       ]);
     });
 

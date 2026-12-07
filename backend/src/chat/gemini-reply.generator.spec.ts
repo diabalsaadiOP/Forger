@@ -38,11 +38,11 @@ const input = (signal = new AbortController().signal): ReplyInput => ({
   ],
 });
 
-const hit = (over: Partial<GraphSearchResult> = {}): GraphSearchResult => ({ kind: 'decision', id: 'd1', title: 'ADR-019', summary: 'idle timeout 30 min', projectId: 'hr', ...over });
+const hit = (over: Partial<GraphSearchResult> = {}): GraphSearchResult => ({ kind: 'decision', id: 'd1', title: 'ADR-019', summary: 'idle timeout 30 min', projectId: 'hr', runId: 'r1', ...over });
 
 function make(model: MockLanguageModelV4, search: (p: string, q: string, n: number) => Promise<GraphSearchResult[]> = async () => []) {
   const models = { languageModel: () => model } as never;
-  return new GeminiReplyGenerator(models, { search } as never);
+  return new GeminiReplyGenerator(models, { search, projectNames: async () => new Map([['hr', 'HR app']]) } as never);
 }
 async function collect(iter: AsyncIterable<ReplyEvent>) {
   const out: ReplyEvent[] = [];
@@ -67,18 +67,23 @@ describe('GeminiReplyGenerator', () => {
 
   it('maps a tool call with bounded strings, passes the bounded results to the model, and reports sources', async () => {
     const model = new MockLanguageModelV4({ doStream: [toolStep('idle timeout'), textStep('Found it')] });
-    const search = vi.fn(async () => Array.from({ length: 9 }, (_, i) => hit({ id: `d${i}`, title: `T${i} ${'x'.repeat(500)}`, summary: 's'.repeat(2000) })));
+    const search = vi.fn(async () => Array.from({ length: 12 }, (_, i) => hit({ id: `d${i}`, title: `T${i} ${'x'.repeat(500)}`, summary: 's'.repeat(2000) })));
     const events = await collect(make(model, search).generate(input()));
-    expect(search).toHaveBeenCalledWith('client-portal', 'idle timeout', 5);
+    expect(search).toHaveBeenCalledWith('client-portal', 'idle timeout', 8);
     const call = events.find((e) => e.type === 'tool_call');
     expect(call).toMatchObject({ toolCall: { name: 'graph_search', input: 'idle timeout' } });
     if (call?.type !== 'tool_call') throw new Error('no tool call');
     expect(call.toolCall.result.length).toBeLessThanOrEqual(200);
-    expect(call.toolCall.result).toMatch(/^5 results/);
+    expect(call.toolCall.result).toMatch(/^8 results/);
     expect(events.at(-2)).toEqual({ type: 'token', text: 'Found it' });
     const last = events.at(-1);
     expect(last?.type).toBe('sources');
-    if (last?.type === 'sources') expect(last.sources).toHaveLength(5);
+    if (last?.type === 'sources') {
+      expect(last.sources).toHaveLength(8);
+      expect(last.sources[0]).toMatchObject({ n: 1, kind: 'decision', projectName: 'HR app', href: '/projects/hr/runs/r1', cited: false });
+      expect(last.sources[0]!.title.length).toBeLessThanOrEqual(200);
+      expect(last.sources[0]!.summary!.length).toBeLessThanOrEqual(400);
+    }
     // the second model step saw the tool result wrapped as data
     expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('graph_data');
   });

@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { chatActive, projectsActive, settingsActive } from "./nav";
+
+describe("sidebar rules", () => {
+  it("Chat is active on /chat only, not on project chats or lookalikes", () => {
+    expect(chatActive("/chat")).toBe(true);
+    expect(chatActive("/chat/")).toBe(true);
+    expect(chatActive("/projects/p1/chat")).toBe(false);
+    expect(chatActive("/chatter")).toBe(false);
+    expect(chatActive("/projects")).toBe(false);
+  });
+  it("Projects covers project pages and project chats but not settings or /chat", () => {
+    expect(projectsActive("/projects")).toBe(true);
+    expect(projectsActive("/projects/p1")).toBe(true);
+    expect(projectsActive("/projects/p1/runs/r1")).toBe(true);
+    expect(projectsActive("/projects/p1/chat")).toBe(true);
+    expect(projectsActive("/projects/p1/settings")).toBe(false);
+    expect(projectsActive("/chat")).toBe(false);
+  });
+  it("Settings follows its own href", () => {
+    expect(settingsActive("/projects/p1/settings", "/projects/p1/settings")).toBe(true);
+    expect(settingsActive("/projects/p1/chat", "/projects/p1/settings")).toBe(false);
+  });
+});
