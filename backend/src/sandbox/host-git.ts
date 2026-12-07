@@ -106,10 +106,18 @@ export class HostGit {
     try {
       const file = join(tmp, 'change.patch');
       await writeFile(file, patch, { mode: 0o600 });
+      await this.git([...HARDEN, 'apply', '--check', '--whitespace=nowarn', '--', file], { cwd: dir });
       await this.git([...HARDEN, 'apply', '--whitespace=nowarn', '--', file], { cwd: dir });
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  }
+
+  /** Creates and switches to a new local branch (at `startPoint` when given). */
+  async createBranch(dir: string, branch: string, startPoint?: string): Promise<void> {
+    if (!BRANCH_RE.test(branch) || branch.includes('..')) throw new SandboxError('Branch name is not valid.');
+    if (startPoint !== undefined && !/^[0-9a-f]{7,64}$/.test(startPoint)) throw new SandboxError('Start point is not valid.');
+    await this.git([...HARDEN, 'checkout', '-q', '-b', branch, ...(startPoint ? [startPoint] : [])], { cwd: dir });
   }
 
   async headSha(dir: string): Promise<string> {

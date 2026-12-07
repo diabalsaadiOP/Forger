@@ -23,13 +23,21 @@ export type RunPlan = {
   toolCallTotal: number;
 };
 
+export type RunMode = 'sandbox' | 'text';
+/** A command QA really ran in the sandbox. Output stays server side. */
+export type QaCommand = { command: string; exitCode: number; timedOut: boolean };
+
 export type RunResult = {
   minutes: number;
   sendBacks: number;
   files: { path: string; added: number; removed: number }[];
-  qa: { headline: string; detail: string };
+  qa: { headline: string; detail: string; /** sandbox mode only */ commands?: QaCommand[] };
   review: { headline: string; notes: string[] };
   graph: string[];
+  /** Only after a successful push to a github.com repository. */
+  branchUrl?: string;
+  /** Filled by the API from the stored patch; never stored here. */
+  patchAvailable?: boolean;
 };
 
 export type RunSummary = {
@@ -56,12 +64,17 @@ export type RunDetail = {
   startedAt: string;
   startedBy: string;
   stages: RunStage[];
-  /** Always false for now. shortcut: becomes true when the sandbox pushes forger/<run-id> (M5). */
+  /** True only after the sandbox build pushed forger/<run-id> for real. */
   branchPushed: boolean;
+  /** Set once the build phase started; absent while planning and on seeded runs (treat as 'text'). */
+  mode?: RunMode;
   notice?: string;
   plan?: RunPlan;
   result?: RunResult;
 };
+
+/** QA's verdict after it was checked against the recorded commands. `unverified`: no test ran, so nothing is claimed. */
+export type GroundedQa = { verdict: 'pass' | 'fail' | 'unverified'; headline: string; detail: string; issues: string[]; commands: QaCommand[] };
 
 /** Stage outputs kept on the run (model output, bounded by the pipeline schemas). Seeded runs have none. */
 export type RunArtifacts = {
@@ -70,6 +83,16 @@ export type RunArtifacts = {
   patch?: DevOutput;
   qa?: QaOutput;
   review?: ReviewOutput;
+  /** Chosen when the build phase starts. */
+  mode?: RunMode;
+  /** The `Sandbox unavailable: ...` notice of a text-mode fallback, kept to the end of the run. */
+  fallbackNotice?: string;
+  /** Sandbox mode: Dev's summary, the real numstat and the grounded QA verdict (the model's own words are not the artifact). */
+  sandbox?: { summary: string; files: { path: string; added: number; removed: number }[]; qa?: GroundedQa };
+  /** The real `git diff` (max 2 MB). Served by GET /runs/:id/patch. */
+  patchText?: string;
+  patchTruncated?: boolean;
+  branchPushed?: boolean;
   /** Active work time (model calls), not time spent waiting at the gate. */
   workMs: number;
   /** Which stage sent work back to Dev, in order. */

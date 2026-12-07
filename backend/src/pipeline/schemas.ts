@@ -50,6 +50,19 @@ export const qaSchema = z.object({
 });
 export type QaOutput = z.infer<typeof qaSchema>;
 
+/** Sandbox Dev: the files are the real diff, so the model only summarises. */
+export const devSummarySchema = z.object({ summary: short(600).describe('What you changed and why, 1 to 3 sentences. Only claim what the tool results show.') });
+
+/** Sandbox QA: the verdict is checked against the recorded commands by the pipeline, not trusted. */
+export const sandboxQaSchema = z.object({
+  verdict: z.enum(['pass', 'fail']),
+  headline: short(160),
+  detail: short(900),
+  issues: z.array(short(300)).max(6),
+  noTestsReason: short(200).optional().describe('When no test command could be run: why (no test script, runner missing, ...).'),
+});
+export type SandboxQaOutput = z.infer<typeof sandboxQaSchema>;
+
 export const reviewSchema = z.object({
   verdict: z.enum(['approve', 'changes']),
   headline: short(160),
