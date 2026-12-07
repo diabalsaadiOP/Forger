@@ -1,6 +1,6 @@
 // Idempotent seed with the rows of frontend/src/lib/api/mock.ts. The orchestrator runs it after the migration.
 // Additions to the mock, needed by other screens: team persona `fintech-api` (a mock project uses it), team provider `google`
-// (the New run screen lists Gemini), team role `review` (every project needs all four roles; `portal-review` overrides it for client-portal).
+// (the only connected provider: Gemini, see ai/connected-models.ts; every role defaults to it), team role `review` (every project needs all four roles; `portal-review` overrides it for client-portal).
 import type { Database } from '../database/database.js';
 import { settingsItems } from './settings.schema.js';
 
@@ -27,15 +27,15 @@ export const SEED_ROWS: Seed[] = [
   { id: 'fintech-api', kind: 'personas', name: 'Fintech API', description: 'Precise voice · Ledger conventions · API-first', detail: 'Precise' },
   { id: 'portal-voice', kind: 'personas', name: 'Portal support', description: 'Friendly voice for client-facing copy', detail: 'Friendly', project: PROJECT },
 
-  { id: 'architect', kind: 'roles', name: 'Architect', description: 'Plans the change; you approve before code', detail: 'Claude Opus', config: { role: 'architect', label: '1 · Architect', defaultModelId: 'claude-opus', pinnedSkills: ['gitnexus-plan', 'doc-coauthoring'], gate: 'Approval gate: you approve the plan' } },
-  { id: 'dev', kind: 'roles', name: 'Dev', description: 'Writes the change on a branch', detail: 'Claude Sonnet', config: { role: 'dev', label: '2 · Dev', defaultModelId: 'claude-sonnet', pinnedSkills: ['ponytail', 'nestjs-auth'] } },
-  { id: 'qa', kind: 'roles', name: 'QA', description: 'Runs tests and checks the UI', detail: 'Qwen 3 Coder', config: { role: 'qa', label: '3 · QA', defaultModelId: 'qwen3-coder', pinnedSkills: ['webapp-testing', 'nestjs-testing'] } },
-  { id: 'review', kind: 'roles', name: 'Review', description: 'Security and ponytail review', detail: 'GPT', config: { role: 'review', label: '4 · Review', defaultModelId: 'gpt', pinnedSkills: ['ponytail-review', 'security-audit'] } },
-  { id: 'portal-review', kind: 'roles', name: 'Review', description: 'Security and ponytail review, stricter for the portal', detail: 'GPT', project: PROJECT, config: { role: 'review', label: '4 · Review', defaultModelId: 'gpt', pinnedSkills: ['ponytail-review', 'security-audit'] } },
+  { id: 'architect', kind: 'roles', name: 'Architect', description: 'Plans the change; you approve before code', detail: 'Gemini 3.5 Flash-Lite', config: { role: 'architect', label: '1 · Architect', defaultModelId: 'gemini-3.5-flash-lite', pinnedSkills: ['gitnexus-plan', 'doc-coauthoring'], gate: 'Approval gate: you approve the plan' } },
+  { id: 'dev', kind: 'roles', name: 'Dev', description: 'Writes the change on a branch', detail: 'Gemini 3.5 Flash-Lite', config: { role: 'dev', label: '2 · Dev', defaultModelId: 'gemini-3.5-flash-lite', pinnedSkills: ['ponytail', 'nestjs-auth'] } },
+  { id: 'qa', kind: 'roles', name: 'QA', description: 'Runs tests and checks the UI', detail: 'Gemini 3.5 Flash-Lite', config: { role: 'qa', label: '3 · QA', defaultModelId: 'gemini-3.5-flash-lite', pinnedSkills: ['webapp-testing', 'nestjs-testing'] } },
+  { id: 'review', kind: 'roles', name: 'Review', description: 'Security and ponytail review', detail: 'Gemini 3.5 Flash-Lite', config: { role: 'review', label: '4 · Review', defaultModelId: 'gemini-3.5-flash-lite', pinnedSkills: ['ponytail-review', 'security-audit'] } },
+  { id: 'portal-review', kind: 'roles', name: 'Review', description: 'Security and ponytail review, stricter for the portal', detail: 'Gemini 3.5 Flash-Lite', project: PROJECT, config: { role: 'review', label: '4 · Review', defaultModelId: 'gemini-3.5-flash-lite', pinnedSkills: ['ponytail-review', 'security-audit'] } },
 
   { id: 'anthropic', kind: 'models', name: 'Anthropic', description: 'Shared API key', detail: 'Claude Opus, Sonnet', config: models(['claude-opus', 'Claude Opus · Anthropic'], ['claude-sonnet', 'Claude Sonnet · Anthropic']) },
   { id: 'openai', kind: 'models', name: 'OpenAI', description: 'Shared API key', detail: 'GPT', config: models(['gpt', 'GPT · OpenAI']) },
-  { id: 'google', kind: 'models', name: 'Google', description: 'Shared API key', detail: 'Gemini', config: models(['gemini', 'Gemini · Google']) },
+  { id: 'google', kind: 'models', name: 'Google', description: 'Shared API key', detail: 'Gemini', config: models(['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite · Google'], ['gemini-3-flash-preview', 'Gemini 3 Flash (preview) · Google']) },
   { id: 'ollama', kind: 'models', name: 'Ollama', description: 'Local endpoint http://localhost:11434', detail: 'Qwen 3 Coder', config: models(['qwen3-coder', 'Qwen 3 Coder · Ollama']) },
   { id: 'client-key', kind: 'models', name: 'Anthropic (client key)', description: "Client's own key, this project only", detail: 'Claude Sonnet', project: PROJECT, config: models(['claude-sonnet', 'Claude Sonnet · Anthropic']) },
 ];

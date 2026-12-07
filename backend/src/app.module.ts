@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from './ai/ai.module.js';
 import { ChatModule } from './chat/chat.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
@@ -13,6 +14,7 @@ import { SettingsModule } from './settings/settings.module.js';
 @Module({
   imports: [
     AppConfigModule,
+    AiModule,
     DatabaseModule,
     GraphModule,
     SessionModule,

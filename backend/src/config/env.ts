@@ -9,6 +9,8 @@ export const envSchema = z.object({
   NEO4J_USERNAME: z.string().min(1),
   NEO4J_PASSWORD: z.string().min(1),
   NEO4J_DATABASE: z.string().min(1),
+  // Optional so the app and its tests boot without it; AI calls answer 503 until it is set.
+  GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
