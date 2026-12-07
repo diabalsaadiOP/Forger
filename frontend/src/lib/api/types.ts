@@ -106,11 +106,10 @@ export type RunDetail = {
   startedBy: string;
   stages: RunStage[];
   notice?: string;
-  mode?: "sandbox" | "text"; // undefined for seeded and mock runs
   plan?: RunPlan;
   result?: RunResult; // set when done
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
-  mode?: "sandbox" | "text"; // set once the build started; absent = text
+  mode?: "sandbox" | "text"; // set once the build started; absent for seeded and mock runs (read as text)
 };
 
 export type ToolCall = { name: string; input: string; result: string };
