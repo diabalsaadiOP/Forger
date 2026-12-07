@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import type { HostGit } from './host-git.js';
-import { DEFAULT_LIMITS, SandboxSession } from './sandbox-session.js';
+import { DEFAULT_LIMITS, SandboxSession, type SessionLimits } from './sandbox-session.js';
 import {
   LABEL_OWNER,
   LABEL_PID,
@@ -17,6 +17,8 @@ export interface SandboxServiceOptions {
   image: string;
   maxConcurrent: number;
   lifetimeMs: number;
+  /** Overrides of the per-sandbox resource limits (memory, workspace size, ...). */
+  limits?: Partial<Omit<SessionLimits, 'image'>>;
   /** How long `open` waits in the queue for a free slot before failing. */
   queueTimeoutMs?: number;
 }
@@ -130,7 +132,7 @@ export class SandboxService implements OnModuleInit, OnApplicationShutdown {
       this.runtime,
       this.git,
       input,
-      { ...DEFAULT_LIMITS, image: this.opts.image },
+      { ...DEFAULT_LIMITS, ...this.opts.limits, image: this.opts.image },
       { id: this.ownerId, pid: process.pid },
       () => {
         if (released) return;

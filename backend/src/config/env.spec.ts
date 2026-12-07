@@ -15,6 +15,15 @@ describe('validateEnv', () => {
     expect(validateEnv(valid).CORS_ORIGIN).toBe('http://localhost:3000');
   });
 
+  it('sandbox resources have workable defaults and are validated', () => {
+    const env = validateEnv(valid);
+    expect(env.SANDBOX_MEMORY).toBe('4g');
+    expect(env.SANDBOX_WORKSPACE_MB).toBe(2048);
+    expect(validateEnv({ ...valid, SANDBOX_MEMORY: '6g', SANDBOX_WORKSPACE_MB: '3072' })).toMatchObject({ SANDBOX_MEMORY: '6g', SANDBOX_WORKSPACE_MB: 3072 });
+    for (const bad of ['lots', '0g', '4', '-1g', '4gb', '']) expect(() => validateEnv({ ...valid, SANDBOX_MEMORY: bad })).toThrow(/SANDBOX_MEMORY/);
+    expect(() => validateEnv({ ...valid, SANDBOX_WORKSPACE_MB: '10' })).toThrow(/SANDBOX_WORKSPACE_MB/);
+  });
+
   it('names a missing key', () => {
     const { DATABASE_URL: _omit, ...rest } = valid;
     expect(() => validateEnv(rest)).toThrow(/DATABASE_URL/);

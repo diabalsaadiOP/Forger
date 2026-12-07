@@ -21,6 +21,7 @@ import { CONTAINER_RUNTIME, type ContainerRuntime } from './sandbox.types.js';
           image: c.get('SANDBOX_IMAGE', { infer: true }),
           maxConcurrent: c.get('SANDBOX_MAX_CONCURRENT', { infer: true }),
           lifetimeMs: c.get('SANDBOX_LIFETIME_MINUTES', { infer: true }) * 60_000,
+          limits: { memory: c.get('SANDBOX_MEMORY', { infer: true }), workspaceMb: c.get('SANDBOX_WORKSPACE_MB', { infer: true }) },
         }),
     },
   ],

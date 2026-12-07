@@ -18,6 +18,9 @@ export const envSchema = z.object({
   SANDBOX_IMAGE: z.string().min(1).default('docker.io/library/node:22-bookworm'),
   SANDBOX_MAX_CONCURRENT: z.coerce.number().int().min(1).max(16).default(2),
   SANDBOX_LIFETIME_MINUTES: z.coerce.number().int().min(1).max(120).default(30),
+  // Per-sandbox resources. The workspace is a tmpfs (it counts against memory), and a real monorepo's node_modules is large.
+  SANDBOX_MEMORY: z.string().regex(/^[1-9]\d*[mg]$/, 'a size like 4g or 2048m').default('4g'),
+  SANDBOX_WORKSPACE_MB: z.coerce.number().int().min(256).max(16384).default(2048),
 });
 
 export type Env = z.infer<typeof envSchema>;
