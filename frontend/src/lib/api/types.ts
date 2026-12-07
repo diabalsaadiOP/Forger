@@ -106,6 +106,7 @@ export type RunDetail = {
   startedBy: string;
   stages: RunStage[];
   notice?: string;
+  mode?: "sandbox" | "text"; // undefined for seeded and mock runs
   plan?: RunPlan;
   result?: RunResult; // set when done
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
