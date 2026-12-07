@@ -1,7 +1,12 @@
 import { ConflictException } from '@nestjs/common';
 import type { RunStage, RunStatus } from './runs.types.js';
 
-export type RunTransition = { status: RunStatus; stage: string; stages: RunStage[]; notice: string | null };
+export type RunTransition = {
+  status: RunStatus;
+  stage: string;
+  stages: RunStage[];
+  notice: string | null;
+};
 type Current = { status: RunStatus; stages: RunStage[] };
 
 const pending = (label: string): RunStage => ({ label, state: 'pending' });
@@ -11,7 +16,7 @@ export function assertStatus(status: RunStatus, allowed: RunStatus[]): void {
   if (!allowed.includes(status)) throw new ConflictException(`This run is ${status} and can no longer be changed.`);
 }
 
-// shortcut: approve and reject only move the state, the real pipeline (Dev, QA, Review) lands in M5
+// Approve and reject only move the state; the pipeline worker (src/pipeline) does the agent work after the transition.
 export function approve(run: Current, note: string | undefined, approver: string): RunTransition {
   assertStatus(run.status, ['waiting']);
   return {
@@ -49,11 +54,24 @@ export function cancel(run: Current): RunTransition {
   };
 }
 
-/** Stages of a freshly started run: architect finished, waiting at the plan approval gate. */
-export function initialStages(): RunStage[] {
+/** Stages of a freshly started run: the Architect is working, the gate comes after it. */
+export function startStages(): RunStage[] {
+  return [{ label: 'Architect', state: 'current', meta: 'running' }, pending('Approve plan'), pending('Dev'), pending('QA'), pending('Review')];
+}
+
+/** Stages of a run waiting at the plan approval gate (the Architect is done). */
+export function waitingStages(architectMeta?: string): RunStage[] {
   return [
-    { label: 'Architect', state: 'done' },
-    { label: 'Approve plan', state: 'gate', note: { text: 'You', tone: 'warn' } },
+    {
+      label: 'Architect',
+      state: 'done',
+      ...(architectMeta ? { meta: architectMeta } : {}),
+    },
+    {
+      label: 'Approve plan',
+      state: 'gate',
+      note: { text: 'You', tone: 'warn' },
+    },
     pending('Dev'),
     pending('QA'),
     pending('Review'),
