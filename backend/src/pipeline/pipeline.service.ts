@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { PROJECT_LOOKUP, SETTINGS_READER, type ProjectLookup, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
@@ -52,9 +52,12 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     await this.recoverInterrupted().catch((e: unknown) => this.logger.warn(`Run recovery skipped: ${e instanceof Error ? e.message : String(e)}`));
   }
 
-  /** Runs left `running` by a previous process have no worker: mark them failed. */
+  /**
+   * Runs left `running` by a previous process have no worker: mark them failed.
+   * Only runs the pipeline started are recovered: they store their chosen `models`. Seeded demo runs have none and are left alone.
+   */
   async recoverInterrupted(): Promise<number> {
-    const stuck = await this.db.select().from(runs).where(eq(runs.status, 'running'));
+    const stuck = await this.db.select().from(runs).where(and(eq(runs.status, 'running'), isNotNull(runs.models)));
     let n = 0;
     for (const r of stuck) {
       if (this.active.has(this.key(r.teamId, r.id))) continue;

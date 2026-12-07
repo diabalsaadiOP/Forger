@@ -139,14 +139,14 @@ describe('Settings endpoints (e2e)', () => {
       expect(personas.map((p) => p.id)).toEqual(['enterprise-saas', 'forger-house', 'fintech-api', 'portal-voice']);
       expect(personas[0]).toEqual({ id: 'enterprise-saas', name: 'Enterprise SaaS', summary: 'Formal voice · NestJS conventions · Portal UI kit' });
       const models = await reader.models(team, 'client-portal');
-      expect(models.map((m) => m.id)).toEqual(['claude-opus', 'claude-sonnet', 'gpt', 'gemini', 'qwen3-coder']);
+      expect(models.map((m) => m.id)).toEqual(['claude-opus', 'claude-sonnet', 'gpt', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'qwen3-coder']);
       const roles = await reader.roleSetups(team, 'client-portal');
       expect(roles.map((r) => r.role)).toEqual(['architect', 'dev', 'qa', 'review']);
       expect(roles[0]).toEqual({
         role: 'architect',
         label: '1 · Architect',
         models,
-        defaultModelId: 'claude-opus',
+        defaultModelId: 'gemini-3.5-flash-lite',
         pinnedSkills: ['gitnexus-plan', 'doc-coauthoring'],
         gate: 'Approval gate: you approve the plan',
       });

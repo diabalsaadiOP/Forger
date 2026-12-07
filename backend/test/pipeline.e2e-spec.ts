@@ -316,7 +316,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     const run = await get(orphan);
     expect(run).toMatchObject({ status: 'failed', stage: 'Failed', notice: 'The server restarted while this run was in progress.' });
     expect((await get(waiting)).status).toBe('waiting');
-    expect(await pipeline.recoverInterrupted()).toBe(0); // nothing left to recover (the seeded running runs were failed above)
+    expect((await get('run-141')).status).toBe('running'); // a seeded demo run has no stored models: not ours to recover
+    expect(await pipeline.recoverInterrupted()).toBe(0); // nothing left to recover
   });
 
   it('a graph outage never fails a run and result.graph says so', async () => {
