@@ -174,6 +174,16 @@ describe.skipIf(!process.env.RUN_SANDBOX_TESTS)('sandbox with a real container r
     expect(out).toHaveProperty('error');
   });
 
+  it('write_file refuses to write inside .git (it decides what git diff reports)', async () => {
+    for (const p of ['.git/config', '.GIT/hooks/pre-commit', '.git./config', 'sub/.git/x', 'GIT~1/config']) {
+      await expect(s.writeFile(p, '[core]\n')).rejects.toThrow(/Writing inside \.git is not allowed/);
+    }
+    // a file that merely has .git in its name is fine
+    await s.writeFile('notes.gitignore.txt', 'ok\n');
+    expect((await s.readFile('notes.gitignore.txt')).content).toBe('ok\n');
+    expect((await s.run('git config --get core.hooksPath || echo none')).stdout).not.toMatch(/forger-pwned/);
+  });
+
   it('writes, reads, lists and searches inside /workspace; diff reflects real edits', async () => {
     await s.writeFile('src/new.js', 'module.exports = "needle";\n');
     await s.writeFile('sum.js', 'exports.sum = (a, b) => b + a;\n');

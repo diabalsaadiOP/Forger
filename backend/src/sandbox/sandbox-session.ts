@@ -253,6 +253,9 @@ export class SandboxSession {
   async writeFile(path: string, content: string): Promise<{ bytes: number }> {
     const id = this.assertReady();
     const p = toWorkspacePath(path);
+    // The agent edits the project, not the repository's own bookkeeping: `.git` decides what `git diff` reports.
+    // (A command can still reach it; the publish step does not trust the diff text for that reason, see pipeline/patch-guard.ts.)
+    if (p.split('/').some((seg) => /^\.git[\s.]*$/i.test(seg) || /^git~\d+$/i.test(seg))) throw new SandboxError('Writing inside .git is not allowed.');
     if (typeof content !== 'string') throw new SandboxError('Content must be text.');
     const bytes = Buffer.byteLength(content);
     if (bytes > WRITE_CAP) throw new SandboxError('File is too large (limit 1 MB).');
