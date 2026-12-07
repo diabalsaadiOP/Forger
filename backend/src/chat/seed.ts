@@ -38,7 +38,7 @@ export async function seed(db: Database): Promise<void> {
         text: cannedReply.text,
         speaker: 'Architect · Claude Sonnet',
         toolCalls: cannedReply.toolCalls,
-        sources: cannedReply.sources,
+        sources: cannedReply.legacySources,
         position: 2,
         createdAt: new Date('2026-05-01T09:01:00Z'),
       },

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ChatService } from './chat.service.js';
 import { searchQuerySchema, sendMessageSchema, type SearchQuery, type SendMessage } from './chat.schemas.js';
 import { GraphSearchService } from './graph-search.service.js';
-import { sseFrame } from './sse.js';
+import { pipeEvents } from './sse.js';
 
 const projectId = { schema: z.string().min(1).max(200) };
 
@@ -33,29 +33,7 @@ export class ChatController {
   async send(@Param('id', projectId) id: string, @Body({ schema: sendMessageSchema }) body: SendMessage, @Res() res: Response) {
     const prepared = await this.chat.prepare(id, body);
 
-    const abort = new AbortController();
-    // 'close' fires when the socket goes away; after a normal end writableEnded is already true.
-    res.on('close', () => {
-      if (!res.writableEnded) abort.abort();
-    });
-    res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    res.flushHeaders();
-    try {
-      for await (const e of this.chat.send(prepared, abort.signal)) {
-        if (abort.signal.aborted) break;
-        res.write(sseFrame(e.event, e.data));
-      }
-    } catch (error) {
-      // The stream is already open, so the failure travels as an event instead of a status code.
-      if (!abort.signal.aborted && !res.writableEnded) {
-        res.write(sseFrame('error', { message: 'The model could not answer. Try again.' }));
-      }
-      // The real cause stays server side; it never contains the key or the prompt.
-      if (!abort.signal.aborted) this.logger.error(`Chat reply failed: ${error instanceof Error ? error.message : String(error)}`);
-      if (!(error instanceof Error)) throw error;
-    } finally {
-      if (!res.writableEnded) res.end();
-    }
+    await pipeEvents(res, this.logger, (signal) => this.chat.send(prepared, signal));
   }
 
   @Get('graph/search')

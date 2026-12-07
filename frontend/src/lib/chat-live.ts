@@ -1,4 +1,4 @@
-import type { ChatMessage, RunRole, ToolCall } from "./api/types";
+import type { ChatMessage, ToolCall } from "./api/types";
 import { SseParser } from "./sse";
 
 export type ChatEvent =
@@ -54,10 +54,12 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array>): AsyncGe
 /** A failure before the stream opened (400, 404, 503, or the network): safe to show the user as is. */
 export class ChatRequestError extends Error {}
 
-export async function* streamChat(opts: { apiUrl: string; projectId: string; body: { role: RunRole; modelId: string; text: string }; signal: AbortSignal }): AsyncGenerator<ChatEvent> {
+/** Sends one message and streams the reply: a project chat when `projectId` is given, else the workspace chat (`/api/chat`). */
+export async function* streamChat(opts: { apiUrl: string; projectId?: string; body: object; signal: AbortSignal }): AsyncGenerator<ChatEvent> {
   let res: Response;
   try {
-    res = await fetch(`${opts.apiUrl}/api/projects/${encodeURIComponent(opts.projectId)}/chat`, {
+    const path = opts.projectId ? `/projects/${encodeURIComponent(opts.projectId)}/chat` : "/chat";
+    res = await fetch(`${opts.apiUrl}/api${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify(opts.body),

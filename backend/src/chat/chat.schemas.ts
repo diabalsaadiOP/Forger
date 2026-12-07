@@ -14,3 +14,11 @@ export const searchQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(25).default(10),
 });
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
+
+export const workspaceSendSchema = z.object({
+  modelId: z.string().min(1).max(100),
+  text: z.string().trim().min(1, 'Message is empty').max(4000, 'Message is longer than 4000 characters'),
+  projectId: z.string().min(1).max(200).optional(),
+  newConversation: z.boolean().optional(),
+});
+export type WorkspaceSend = z.infer<typeof workspaceSendSchema>;

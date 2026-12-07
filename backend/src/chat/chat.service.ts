@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
   PROJECT_VIEW,
   SETTINGS_READER,
@@ -17,8 +17,9 @@ import type { Database } from '../database/database.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { conversations, messages } from './chat.schema.js';
 import type { SendMessage } from './chat.schemas.js';
+import { applyCitations, type ChatSource } from './chat-sources.js';
 import type { ChatMessage, ToolCall } from './chat.types.js';
-import { REPLY_GENERATOR, type ReplyGenerator, type ReplyHistoryMessage, type ReplyProject } from './reply-generator.js';
+import { REPLY_GENERATOR, type ReplyEvent, type ReplyGenerator, type ReplyHistoryMessage, type ReplyProject } from './reply-generator.js';
 
 export type ChatThread = {
   project: ProjectView;
@@ -48,7 +49,7 @@ function toMessage(row: MessageRow): ChatMessage {
     text: row.text,
     ...(row.speaker ? { speaker: row.speaker } : {}),
     ...(row.toolCalls ? { toolCalls: row.toolCalls as ToolCall[] } : {}),
-    ...(row.sources ? { sources: row.sources as string[] } : {}),
+    ...(row.sources ? { sources: row.sources as ChatMessage['sources'] } : {}),
   };
 }
 
@@ -130,26 +131,50 @@ export class ChatService {
    */
   async *send(prepared: PreparedSend, signal: AbortSignal): AsyncGenerator<ChatStreamEvent> {
     const { teamId, projectId, body, speaker, project } = prepared;
-    const conversationId = await this.saveUserMessage(teamId, projectId, body.text);
-    const history = await this.recentMessages(teamId, conversationId);
+    yield* this.stream({
+      teamId,
+      projectId,
+      newConversation: false,
+      text: body.text,
+      speaker,
+      signal,
+      generate: (history) => this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal, teamId, project, history }),
+    });
+  }
 
+  /**
+   * Shared by the project and the workspace chat (`projectId` null). Stores the user message, relays the reply events, then stores the
+   * assistant message with its sources: the `[n]` markers of the final text are validated against the sources the tools produced.
+   */
+  async *stream(o: {
+    teamId: string;
+    projectId: string | null;
+    newConversation: boolean;
+    text: string;
+    speaker: string;
+    signal: AbortSignal;
+    generate: (history: ReplyHistoryMessage[]) => AsyncIterable<ReplyEvent>;
+  }): AsyncGenerator<ChatStreamEvent> {
+    const { teamId, projectId, signal, speaker } = o;
+    const conversationId = await this.saveUserMessage(teamId, projectId, o.text, o.newConversation);
+    const history = await this.recentMessages(teamId, conversationId);
     const toolCalls: ToolCall[] = [];
-    let sources: string[] = [];
-    let text = '';
-    for await (const e of this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal, teamId, project, history })) {
+    let found: ChatSource[] = [];
+    let raw = '';
+    for await (const e of o.generate(history)) {
       if (signal.aborted) return;
       if (e.type === 'tool_call') {
         toolCalls.push(e.toolCall);
         yield { event: 'tool_call', data: e.toolCall };
       } else if (e.type === 'token') {
-        text += e.text;
+        raw += e.text;
         yield { event: 'token', data: { text: e.text } };
       } else {
-        sources = e.sources;
+        found = e.sources;
       }
     }
     if (signal.aborted) return;
-
+    const { text, sources } = applyCitations(raw, found);
     const message: ChatMessage = { id: randomUUID(), role: 'assistant', text, speaker, toolCalls, sources };
     await this.db.transaction(async (tx) => {
       await tx.insert(messages).values({
@@ -169,6 +194,15 @@ export class ChatService {
   }
 
   /** Last 20 messages, oldest first. */
+  async messagesOf(teamId: string, conversationId: string): Promise<ChatMessage[]> {
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.teamId, teamId), eq(messages.conversationId, conversationId)))
+      .orderBy(asc(messages.position));
+    return rows.map(toMessage);
+  }
+
   private async recentMessages(teamId: string, conversationId: string): Promise<ReplyHistoryMessage[]> {
     const rows = await this.db
       .select({ role: messages.role, text: messages.text })
@@ -179,11 +213,12 @@ export class ChatService {
     return rows.reverse().map((r) => ({ role: r.role as ReplyHistoryMessage['role'], text: r.text }));
   }
 
-  private latestConversation(teamId: string, projectId: string) {
+  /** The latest conversation of a project, or of the workspace when `projectId` is null. */
+  latestConversation(teamId: string, projectId: string | null) {
     return this.db
       .select()
       .from(conversations)
-      .where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, projectId)))
+      .where(and(eq(conversations.teamId, teamId), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)))
       .orderBy(desc(conversations.updatedAt))
       .limit(1);
   }
@@ -197,14 +232,16 @@ export class ChatService {
   }
 
   // shortcut: two simultaneous first messages in a project can create two conversations, and two simultaneous sends in one conversation can collide on the unique position (the loser gets a 500); add a lock or retry when a project has several active users.
-  private async saveUserMessage(teamId: string, projectId: string, text: string): Promise<string> {
+  private async saveUserMessage(teamId: string, projectId: string | null, text: string, newConversation: boolean): Promise<string> {
     return this.db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select()
-        .from(conversations)
-        .where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, projectId)))
-        .orderBy(desc(conversations.updatedAt))
-        .limit(1);
+      const [existing] = newConversation
+        ? []
+        : await tx
+            .select()
+            .from(conversations)
+            .where(and(eq(conversations.teamId, teamId), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)))
+            .orderBy(desc(conversations.updatedAt))
+            .limit(1);
       const id = existing?.id ?? randomUUID();
       if (!existing) {
         await tx.insert(conversations).values({ id, teamId, projectId, title: text.slice(0, 80) });

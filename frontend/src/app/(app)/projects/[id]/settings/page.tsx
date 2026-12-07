@@ -26,7 +26,12 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
         <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
           <Link href="/projects">Projects</Link> / {project.name} / <span aria-current="page">Settings</span>
         </nav>
-        <h1 className="m-0 mt-2 text-[26px] font-semibold">Project settings</h1>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="m-0 text-[26px] font-semibold">Project settings</h1>
+          <Link href={`/projects/${id}/chat`} className="rounded-[7px] border border-border2 px-3 py-[7px] text-[13px] font-medium text-accenttext focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            Chat
+          </Link>
+        </div>
         <p className="m-0 mt-1.5 text-muted">Team items apply to every project. Project items add to them or override one with the same name.</p>
       </div>
 
