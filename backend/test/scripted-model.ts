@@ -57,9 +57,12 @@ function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
 export function scriptedModel(getScript: () => Script) {
   const calls: Record<Role, number> = { architect: 0, check: 0, dev: 0, qa: 0, review: 0 };
   const prompts: string[] = [];
+  /** The tool names each role was offered on each call, to prove who can use what. */
+  const toolsOffered: Record<Role, Set<string>> = { architect: new Set(), check: new Set(), dev: new Set(), qa: new Set(), review: new Set() };
   const model = new MockLanguageModelV4({
     doGenerate: async (options) => {
       const role = roleOf(options.prompt);
+      for (const t of options.tools ?? []) toolsOffered[role].add(t.name);
       prompts.push(options.prompt.map((m) => JSON.stringify(m.content)).join('\n'));
       const reply = await getScript()(role, ++calls[role], options.abortSignal);
       if ('toolCall' in reply) {
@@ -77,7 +80,7 @@ export function scriptedModel(getScript: () => Script) {
       return { content: [{ type: 'text', text: JSON.stringify(reply) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
     },
   });
-  return { model, calls, prompts };
+  return { model, calls, prompts, toolsOffered };
 }
 
 /** Resolves after `ms`, or rejects when the signal aborts (like a real model call would). */

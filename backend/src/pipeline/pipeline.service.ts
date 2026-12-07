@@ -9,7 +9,7 @@ import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
 import type { RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
-import { runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
+import { graphSearchTool, runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
 import { HostGit } from '../sandbox/host-git.js';
 import { DIFF_MAX_BYTES, type SandboxSession } from '../sandbox/sandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
@@ -618,7 +618,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session));
+    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session, this.reviewMemory(row)));
   }
 
   private async finishSandbox(row: RunRow, signal: AbortSignal, art: RunArtifacts, attempts: number, plan: PlanOutput, reviewMeta: string, outcome: PublishOutcome, repoUrl: string): Promise<void> {
@@ -682,7 +682,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async reviewStep(row: RunRow, signal: AbortSignal, task: string) {
     const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return this.withRetry(row, signal, () => runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task })));
+    return this.withRetry(row, signal, () => runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task }), this.reviewMemory(row)));
   }
 
   /** `text` is already honest for its mode (desk-check wording in text mode, the grounded headline in sandbox mode). */
@@ -755,6 +755,11 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       },
     });
     if (done) await this.graph.syncRun(row.teamId, done);
+  }
+
+  /** Review's read-only memory: the same fixed graph search as the Architect's, scoped to this team and excluding this run. */
+  private reviewMemory(row: RunRow) {
+    return { graph_search: graphSearchTool((q) => this.graph.search(row.teamId, row.id, q)) };
   }
 
   /**

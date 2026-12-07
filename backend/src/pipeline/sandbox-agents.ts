@@ -157,8 +157,8 @@ export async function runSandboxQa(ctx: AgentCtx, layers: PromptLayer[], session
 }
 
 /** Review reads the diff (in the prompt) and the repository (read tools). */
-export async function runSandboxReview(ctx: AgentCtx, layers: PromptLayer[], session: SandboxSession): Promise<{ output: ReviewOutput; tokens: number }> {
-  const { output, tokens } = await loop(ctx, layers, readTools(session, ctx.signal), REVIEW_STEPS, 'Review the change now and give your verdict.', reviewSchema);
+export async function runSandboxReview(ctx: AgentCtx, layers: PromptLayer[], session: SandboxSession, memory?: ToolSet): Promise<{ output: ReviewOutput; tokens: number }> {
+  const { output, tokens } = await loop(ctx, layers, { ...readTools(session, ctx.signal), ...memory }, REVIEW_STEPS, 'Review the change now and give your verdict.', reviewSchema);
   if (!output) throw new Error('review produced no answer');
   return { output, tokens };
 }

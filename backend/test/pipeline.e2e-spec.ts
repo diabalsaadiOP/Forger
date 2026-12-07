@@ -74,6 +74,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     script = next;
     for (const k of Object.keys(mock.calls) as Role[]) mock.calls[k] = 0;
     mock.prompts.length = 0;
+    for (const k of Object.keys(mock.toolsOffered) as Role[]) mock.toolsOffered[k].clear();
   };
   const nodes = (kind: string, runId: string) =>
     g.graph.read<{ id: string; title: string; summary: string; kind: string; runId: string; projectId: string }>(
@@ -180,6 +181,16 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     expect(artifacts.every((a) => a.projectId === 'client-portal' && a.title && a.summary)).toBe(true);
     const runNode = await g.graph.read<{ status: string; title: string }>(g.teamId, 'MATCH (r:Run {id: $id, teamId: $teamId}) RETURN r.status AS status, r.title AS title', { id });
     expect(runNode).toEqual([{ status: 'done', title: 'Add dark mode' }]);
+  });
+
+  it('only the Architect and Review are offered graph_search; Dev and QA are not', async () => {
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    await waitFor(id, 'done');
+    expect([...mock.toolsOffered.architect]).toContain('graph_search');
+    expect([...mock.toolsOffered.review]).toEqual(['graph_search']);
+    expect([...mock.toolsOffered.dev]).toEqual([]);
+    expect([...mock.toolsOffered.qa]).toEqual([]);
   });
 
   it('a failing QA sends work back once, then succeeds (Dev shows 2 attempts, QA the note)', async () => {
