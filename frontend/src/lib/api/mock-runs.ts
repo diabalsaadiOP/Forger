@@ -136,6 +136,27 @@ function need(runId: string, allowed: RunDetail["status"][]): RunDetail {
   return run;
 }
 
+/** Starts a run for a project: the mock keeps one slot, `run-143`, and it belongs to the project that started it. */
+export function startMockRun(project: { id: string; name: string; repoUrl: string; personaName: string }, request: string): string {
+  // shortcut: one fake id for every started run, no plan until the Architect agent exists (M5); the real POST /projects/:id/runs allocates ids
+  store.set(
+    "run-143",
+    base({
+      id: "run-143",
+      projectId: project.id,
+      projectName: project.name,
+      repoUrl: project.repoUrl,
+      request,
+      status: "waiting",
+      stage: "Approval gate",
+      personaName: project.personaName,
+      startedAt: new Date().toISOString(),
+      stages: [architectDone, gatePending, pending("Dev"), pending("QA"), pending("Review")],
+    }),
+  );
+  return "run-143";
+}
+
 export const mockRunApi: RunApi = {
   async getRun(runId) {
     const run = load(runId);

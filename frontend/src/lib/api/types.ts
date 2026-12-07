@@ -148,6 +148,7 @@ export type AddSkillInput = { gitUrl: string; scope: Scope };
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
+  getProject(projectId: string): Promise<Project | null>;
   listRecentRuns(): Promise<RunSummary[]>;
   getRunSetup(projectId: string): Promise<RunSetup | null>;
   startRun(projectId: string, input: StartRunInput): Promise<{ runId: string }>;

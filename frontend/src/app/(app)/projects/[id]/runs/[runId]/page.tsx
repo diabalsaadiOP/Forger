@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { Fragment, Suspense, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
+import { RichText } from "@/components/ui/rich-text";
 import { SectionLabel } from "@/components/ui/section-label";
 import { StageList } from "@/components/ui/stage-list";
 import { api } from "@/lib/api";
@@ -11,20 +12,6 @@ import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
 import { diffTotals, runStats, timeAgo } from "@/lib/format";
 import { ApprovalFooter, CancelRunButton, CopyBranchButton } from "./run-actions";
 
-const mono = "font-mono text-[12.5px]";
-
-/** Renders `backtick` spans as code. */
-function Rich({ text, codeClass = "" }: { text: string; codeClass?: string }) {
-  return text.split("`").map((part, i) =>
-    i % 2 ? (
-      <code key={i} className={`${mono} ${codeClass}`}>
-        {part}
-      </code>
-    ) : (
-      <Fragment key={i}>{part}</Fragment>
-    ),
-  );
-}
 
 function SidePanel({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -122,7 +109,7 @@ function PlanPanel({ plan, run, projectId }: { plan: RunPlan; run: RunDetail; pr
         <div>
           <h2 className="m-0 mb-1.5 text-[15px] font-semibold text-text">Approach</h2>
           <p className="m-0">
-            <Rich text={plan.approach} codeClass="text-accenttext" />
+            <RichText text={plan.approach} codeClass="text-accenttext" />
           </p>
         </div>
         <div>
@@ -130,7 +117,7 @@ function PlanPanel({ plan, run, projectId }: { plan: RunPlan; run: RunDetail; pr
           <ul className="m-0 list-disc pl-[18px]">
             {plan.changes.map((c) => (
               <li key={c}>
-                <Rich text={c} />
+                <RichText text={c} />
               </li>
             ))}
           </ul>
@@ -229,9 +216,8 @@ function Result({ run, result }: { run: RunDetail; result: RunResult }) {
 async function Run({ params }: { params: Promise<{ id: string; runId: string }> }) {
   await connection(); // run data and "started ... ago" depend on the clock
   const { id, runId } = await params;
-  // shortcut: the run is looked up by id only (the mock's run-143 belongs to whichever project started it), the real API must scope runs to the project and team
   const run = await api.getRun(runId);
-  if (!run) notFound();
+  if (!run || run.projectId !== id) notFound(); // a run only opens under its own project
 
   return (
     <div className="flex flex-col gap-5">

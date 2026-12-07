@@ -11,7 +11,7 @@ import { SettingsTable } from "./settings-table";
 async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]/settings">, "params" | "searchParams">) {
   await connection();
   const [{ id }, { tab: rawTab }] = await Promise.all([params, searchParams]);
-  const project = (await api.listProjects()).find((p) => p.id === id);
+  const project = await api.getProject(id);
   if (!project) notFound();
   const tab = parseTab(rawTab);
   const meta = SETTINGS_TABS.find((t) => t.key === tab)!;

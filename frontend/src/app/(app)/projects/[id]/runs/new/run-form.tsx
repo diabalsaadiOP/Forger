@@ -1,16 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import type { Persona, RoleSetup } from "@/lib/api/types";
+import { MAX_REQUEST } from "@/lib/run-input";
+import { takeRunRequest } from "@/lib/run-handoff";
 import { startRunAction, type FormState } from "./actions";
 
 const select = "w-full rounded-[7px] border border-border2 bg-field px-2 py-[7px] text-text";
 const row = "grid grid-cols-[150px_1fr_1fr] items-center gap-3 px-4";
 
-export function RunForm({ projectId, personas, roles, initialRequest }: { projectId: string; personas: Persona[]; roles: RoleSetup[]; initialRequest?: string }) {
+export function RunForm({ projectId, personas, roles }: { projectId: string; personas: Persona[]; roles: RoleSetup[] }) {
   const [state, action, pending] = useActionState<FormState, FormData>(startRunAction.bind(null, projectId), {});
+  const request = useRef<HTMLTextAreaElement>(null);
+
+  // The chat's "Start a run from this" leaves its text in storage (see lib/run-handoff.ts).
+  useEffect(() => {
+    const text = takeRunRequest();
+    if (text && request.current && !request.current.value) request.current.value = text.slice(0, MAX_REQUEST);
+  }, []);
 
   return (
     <form action={action} className="flex min-w-0 flex-[999_1_520px] flex-col gap-[22px]">
@@ -22,7 +31,8 @@ export function RunForm({ projectId, personas, roles, initialRequest }: { projec
           id="req"
           name="request"
           rows={5}
-          defaultValue={state.request ?? initialRequest}
+          ref={request}
+          defaultValue={state.request}
           aria-invalid={state.error ? true : undefined}
           aria-describedby={state.error ? "req-error req-help" : "req-help"}
           className={`resize-y rounded-[10px] border bg-panel p-3.5 leading-normal text-text ${state.error ? "border-bad" : "border-border2"}`}

@@ -8,7 +8,7 @@ import { parseGitUrl } from "@/lib/settings";
 export type AddSkillState = { error?: string; added?: string; url?: string };
 
 async function projectExists(id: string) {
-  return (await api.listProjects()).some((p) => p.id === id);
+  return (await api.getProject(id)) !== null;
 }
 
 export async function addSkillAction(projectId: string, _prev: AddSkillState, formData: FormData): Promise<AddSkillState> {
@@ -28,8 +28,14 @@ export async function addSkillAction(projectId: string, _prev: AddSkillState, fo
   }
 }
 
-export async function setSkillEnabledAction(projectId: string, skillId: string, enabled: boolean) {
-  if (typeof enabled !== "boolean" || !(await projectExists(projectId))) throw new Error("Invalid request");
-  await api.setSkillEnabled(projectId, skillId, enabled);
+/** Returns the error instead of throwing: a thrown error in a client transition would replace the whole page. */
+export async function setSkillEnabledAction(projectId: string, skillId: string, enabled: boolean): Promise<{ error?: string }> {
+  if (typeof enabled !== "boolean" || !(await projectExists(projectId))) return { error: "Invalid request." };
+  try {
+    await api.setSkillEnabled(projectId, skillId, enabled);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not update the skill." };
+  }
   revalidatePath(`/projects/${projectId}/settings`);
+  return {};
 }

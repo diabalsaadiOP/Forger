@@ -1,4 +1,4 @@
-import { mockRunApi } from "./mock-runs";
+import { mockRunApi, startMockRun } from "./mock-runs";
 import { cannedReply } from "../chat-stream";
 import type { ChatThread, ForgerApi, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
@@ -113,6 +113,7 @@ const settingsOf = (projectId: string) => {
 
 // FORGER_MOCK_EMPTY=1 returns no projects or runs, to exercise the empty state.
 const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
+const findProject = (id: string) => (empty() ? [] : projects()).find((p) => p.id === id);
 
 export const mockApi: ForgerApi = {
   async getSession() {
@@ -122,11 +123,14 @@ export const mockApi: ForgerApi = {
   async listProjects() {
     return empty() ? [] : projects();
   },
+  async getProject(projectId) {
+    return findProject(projectId) ?? null;
+  },
   async listRecentRuns() {
     return empty() ? [] : runs();
   },
   async getRunSetup(projectId) {
-    const project = (empty() ? [] : projects()).find((p) => p.id === projectId);
+    const project = findProject(projectId);
     if (!project) return null;
     return {
       project,
@@ -143,13 +147,14 @@ export const mockApi: ForgerApi = {
       ],
     } satisfies RunSetup;
   },
-  async startRun() {
-    // shortcut: fake id, the run screen and real POST /projects/:id/runs land with the pipeline (M5)
-    return { runId: "run-143" };
+  async startRun(projectId, input) {
+    const project = findProject(projectId);
+    if (!project) throw new Error("Project not found.");
+    return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName: project.persona.name }, input.request) };
   },
   ...mockRunApi,
   async getChat(projectId) {
-    const project = (empty() ? [] : projects()).find((p) => p.id === projectId);
+    const project = findProject(projectId);
     if (!project) return null;
     const history = project.id === "client-portal";
     return {

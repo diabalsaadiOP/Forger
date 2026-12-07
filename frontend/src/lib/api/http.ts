@@ -9,39 +9,45 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${API_URL}/api${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`POST ${path} failed: HTTP ${res.status}`);
+/** Like `get`, but a 404 means "no such thing" and returns null. */
+async function getOrNull<T>(path: string): Promise<T | null> {
+  const res = await fetch(`${API_URL}/api${path}`, { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`GET ${path} failed: HTTP ${res.status}`);
   return res.json() as Promise<T>;
 }
 
-// Paths follow docs/mvp-plan.md; the backend does not serve them yet.
+/** The backend's own message ("A team skill named x already exists.") when it sent one, else a generic status line. */
+async function failure(res: Response, what: string): Promise<Error> {
+  try {
+    const body = (await res.json()) as { message?: string | string[] };
+    const message = Array.isArray(body.message) ? body.message.join(" ") : body.message;
+    if (message) return new Error(message);
+  } catch {
+    // not JSON: fall through
+  }
+  return new Error(`${what} failed: HTTP ${res.status}`);
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${API_URL}/api${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw await failure(res, `POST ${path}`);
+  return res.json() as Promise<T>;
+}
+
+// Paths follow docs/mvp-plan.md and are served by the NestJS backend (backend/src).
 export const httpApi: ForgerApi = {
   getSession: () => get("/auth/session"),
   listProjects: () => get("/projects"),
+  getProject: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}`),
   listRecentRuns: () => get("/runs?recent=true"),
-  async getRunSetup(projectId) {
-    const res = await fetch(`${API_URL}/api/projects/${encodeURIComponent(projectId)}/run-setup`, { cache: "no-store" });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GET run-setup failed: HTTP ${res.status}`);
-    return res.json();
-  },
+  getRunSetup: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/run-setup`),
   startRun: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/runs`, input),
-  async getRun(runId) {
-    const res = await fetch(`${API_URL}/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GET run failed: HTTP ${res.status}`);
-    return res.json();
-  },
+  getRun: (runId) => getOrNull(`/runs/${encodeURIComponent(runId)}`),
   approveRun: (runId, note) => post(`/runs/${encodeURIComponent(runId)}/approve`, { note }),
   rejectRun: (runId, reason) => post(`/runs/${encodeURIComponent(runId)}/reject`, { reason }),
   cancelRun: (runId) => post(`/runs/${encodeURIComponent(runId)}/cancel`, {}),
-  async getChat(projectId) {
-    const res = await fetch(`${API_URL}/api/projects/${encodeURIComponent(projectId)}/chat`, { cache: "no-store" });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GET chat failed: HTTP ${res.status}`);
-    return res.json();
-  },
+  getChat: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/chat`),
   listSettings: (projectId, tab) => get(`/projects/${encodeURIComponent(projectId)}/settings/${tab}`),
   addSkill: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/skills`, input),
   setSkillEnabled: (projectId, skillId, enabled) => post(`/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillId)}`, { enabled }),

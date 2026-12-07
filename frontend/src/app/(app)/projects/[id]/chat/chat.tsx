@@ -4,25 +4,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { RichText } from "@/components/ui/rich-text";
 import type { ChatMessage, ChatThread, RunRole } from "@/lib/api/types";
 import { cannedReply, pause, streamText } from "@/lib/chat-stream";
+import { stashRunRequest } from "@/lib/run-handoff";
 
 const MAX_MESSAGE = 4000;
 const select = "rounded-[7px] border border-border2 bg-panel px-2 py-[7px] text-text";
 const mono = "font-mono text-xs";
-
-/** Renders `code` spans in the accent mono style; the rest stays plain text. */
-function Inline({ text }: { text: string }) {
-  return text.split(/(`[^`]+`)/).map((part, i) =>
-    part.length > 2 && part.startsWith("`") && part.endsWith("`") ? (
-      <span key={i} className="font-mono text-[12.5px] text-accenttext">
-        {part.slice(1, -1)}
-      </span>
-    ) : (
-      part
-    ),
-  );
-}
 
 function ToolCalls({ calls }: { calls: NonNullable<ChatMessage["toolCalls"]> }) {
   return (
@@ -50,7 +39,7 @@ function ToolCalls({ calls }: { calls: NonNullable<ChatMessage["toolCalls"]> }) 
   );
 }
 
-function Assistant({ message, runHref, streaming }: { message: ChatMessage; runHref?: string; streaming: boolean }) {
+function Assistant({ message, runRequest, projectId, streaming }: { message: ChatMessage; runRequest?: string; projectId: string; streaming: boolean }) {
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2 text-[12.5px] text-muted">
@@ -63,7 +52,7 @@ function Assistant({ message, runHref, streaming }: { message: ChatMessage; runH
       <div className="flex flex-col gap-2.5 break-words leading-[1.65] text-text2">
         {message.text.split("\n\n").map((p, i) => (
           <p key={i} className="m-0 whitespace-pre-wrap">
-            <Inline text={p} />
+            <RichText text={p} codeClass="text-accenttext" />
             {streaming && <span aria-hidden className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-accent" />}
           </p>
         ))}
@@ -77,9 +66,13 @@ function Assistant({ message, runHref, streaming }: { message: ChatMessage; runH
           ))}
         </ul>
       )}
-      {runHref && (
+      {runRequest && (
         <div>
-          <Link href={runHref} className="inline-flex h-[34px] items-center rounded-[7px] border border-accent px-3 text-[13px] font-medium text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <Link
+            href={`/projects/${projectId}/runs/new`}
+            onClick={() => stashRunRequest(runRequest)}
+            onAuxClick={() => stashRunRequest(runRequest)}
+            className="inline-flex h-[34px] items-center rounded-[7px] border border-accent px-3 text-[13px] font-medium text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             Start a run from this
           </Link>
         </div>
@@ -190,7 +183,8 @@ export function Chat({ thread }: { thread: ChatThread }) {
               key={m.id}
               message={m}
               streaming={streaming && i === last}
-              runHref={streaming && i === last ? undefined : `/projects/${thread.project.id}/runs/new?request=${encodeURIComponent((messages[i - 1]?.text ?? m.text).slice(0, MAX_MESSAGE))}`}
+              projectId={thread.project.id}
+              runRequest={streaming && i === last ? undefined : (messages[i - 1]?.text ?? m.text).slice(0, MAX_MESSAGE)}
             />
           ),
         )}
