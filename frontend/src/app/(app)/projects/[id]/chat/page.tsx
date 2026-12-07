@@ -9,7 +9,9 @@ async function ProjectChat({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const thread = await api.getChat(id);
   if (!thread) notFound();
-  return <Chat thread={thread} />;
+  // The browser talks to the backend directly for the stream, so it needs the API base URL (the backend allows it through CORS).
+  const live = process.env.FORGER_API_MODE === "http" ? { apiUrl: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000" } : undefined;
+  return <Chat thread={thread} live={live} />;
 }
 
 export default function ChatPage({ params }: PageProps<"/projects/[id]/chat">) {

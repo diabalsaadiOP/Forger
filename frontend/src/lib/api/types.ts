@@ -105,7 +105,7 @@ export type RunDetail = {
   notice?: string;
   plan?: RunPlan;
   result?: RunResult; // set when done
-  branchPushed?: boolean; // always false until the sandbox pushes the branch
+  branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
 };
 
 export type ToolCall = { name: string; input: string; result: string };
