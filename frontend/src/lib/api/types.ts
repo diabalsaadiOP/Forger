@@ -15,6 +15,7 @@ export type Project = {
   activeStage?: string; // set while running
   waitingCount?: number; // set while waiting for approval
   lastRun?: { request: string; startedAt: string };
+  repoTokenSet?: boolean; // an encrypted repo token is stored; the token itself is never returned
 };
 
 export type RunSummary = {
@@ -161,4 +162,6 @@ export interface ForgerApi {
   listSettings(projectId: string, tab: SettingsTab): Promise<SettingItem[]>;
   addSkill(projectId: string, input: AddSkillInput): Promise<SettingItem>;
   setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItem>;
+  setRepoToken(projectId: string, token: string): Promise<{ repoTokenSet: true }>;
+  clearRepoToken(projectId: string): Promise<{ repoTokenSet: false }>;
 }

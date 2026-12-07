@@ -4,6 +4,19 @@ import { httpApi } from "./http";
 const reply = (status: number, body?: unknown) => vi.stubGlobal("fetch", vi.fn(async () => new Response(body === undefined ? "not json" : JSON.stringify(body), { status })));
 afterEach(() => vi.unstubAllGlobals());
 
+describe("repo token calls", () => {
+  it("PUTs the token and DELETEs it, surfacing the backend's message", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ repoTokenSet: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await httpApi.setRepoToken("billing", "ghp_x");
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/projects/billing/repo-token"), expect.objectContaining({ method: "PUT", body: '{"token":"ghp_x"}' }));
+    await httpApi.clearRepoToken("billing");
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/projects/billing/repo-token"), expect.objectContaining({ method: "DELETE" }));
+    reply(503, { message: "Repository tokens cannot be stored: FORGER_SECRET is not set." });
+    await expect(httpApi.setRepoToken("billing", "ghp_x")).rejects.toThrow("FORGER_SECRET is not set");
+  });
+});
+
 describe("http client errors", () => {
   it("surfaces the backend's message for a failed write", async () => {
     reply(409, { message: "This run is done and can no longer be changed." });

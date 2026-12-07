@@ -32,9 +32,18 @@ export interface ProjectView {
   activeStage?: string;
   waitingCount?: number;
   lastRun?: { request: string; startedAt: string };
+  /** True when an encrypted repo token is stored. The token itself is never exposed. */
+  repoTokenSet: boolean;
 }
 export interface ProjectViewReader {
   get(teamId: string, id: string): Promise<ProjectView | null>;
+}
+
+/** The decrypted repo token, for server-side use only (pushing the run branch). Never log, return or prompt with it. */
+export const REPO_CREDENTIALS = Symbol('REPO_CREDENTIALS');
+export interface RepoCredentials {
+  /** null when none is stored, the project is unknown, or it cannot be decrypted. */
+  getToken(teamId: string, projectId: string): Promise<string | null>;
 }
 
 /** Effective settings (project rows override team rows of the same name; disabled rows are ignored). Provided by the Settings service. */

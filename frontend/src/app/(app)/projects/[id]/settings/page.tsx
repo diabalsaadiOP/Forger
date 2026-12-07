@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { api } from "@/lib/api";
 import { parseTab, resolveOverrides, SETTINGS_TABS } from "@/lib/settings";
 import { AddSkillForm } from "./add-skill-form";
+import { RepoTokenForm } from "./repo-token-form";
 import { SettingsTable } from "./settings-table";
 
 async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]/settings">, "params" | "searchParams">) {
@@ -27,6 +28,8 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
         <h1 className="m-0 mt-2 text-[26px] font-semibold">Project settings</h1>
         <p className="m-0 mt-1.5 text-muted">Team items apply to every project. Project items add to them or override one with the same name.</p>
       </div>
+
+      <RepoTokenForm projectId={id} tokenSet={project.repoTokenSet === true} />
 
       <nav aria-label="Settings sections" className="flex flex-wrap gap-1 border-b border-border">
         {SETTINGS_TABS.map((t) => {

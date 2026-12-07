@@ -8,6 +8,8 @@ export const projects = pgTable(
     name: text('name').notNull(),
     repoUrl: text('repo_url').notNull(),
     personaId: text('persona_id').notNull(),
+    // AES-256-GCM blob from crypto/secret-box.ts; never selected into a view or response.
+    repoTokenEncrypted: text('repo_token_encrypted'),
   },
   (t) => [primaryKey({ columns: [t.teamId, t.id] })],
 );

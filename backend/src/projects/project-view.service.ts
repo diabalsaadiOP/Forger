@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { SETTINGS_READER, type ProjectRecord, type ProjectView, type ProjectViewReader, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
+import { projects } from './projects.schema.js';
 import { ProjectsService } from './projects.service.js';
 
 /** Builds the frontend `Project` view. Provided to others as PROJECT_VIEW. */
@@ -26,7 +27,7 @@ export class ProjectViewService implements ProjectViewReader {
   }
 
   private async build(teamId: string, p: ProjectRecord): Promise<ProjectView> {
-    const [counts, personas, active, last] = await Promise.all([
+    const [counts, personas, active, last, [tokenRow]] = await Promise.all([
       this.settings.counts(teamId, p.id),
       this.settings.personas(teamId, p.id),
       this.db
@@ -40,6 +41,10 @@ export class ProjectViewService implements ProjectViewReader {
         .where(and(eq(runs.teamId, teamId), eq(runs.projectId, p.id)))
         .orderBy(desc(runs.startedAt))
         .limit(1),
+      this.db
+        .select({ set: sql<boolean>`${projects.repoTokenEncrypted} is not null` })
+        .from(projects)
+        .where(and(eq(projects.teamId, teamId), eq(projects.id, p.id))),
     ]);
     const running = active.find((r) => r.status === 'running');
     const waiting = active.filter((r) => r.status === 'waiting').length;
@@ -51,6 +56,7 @@ export class ProjectViewService implements ProjectViewReader {
       skillCount: counts.skills,
       mcpCount: counts.mcpServers,
       status: running ? 'running' : waiting > 0 ? 'waiting' : 'idle',
+      repoTokenSet: tokenRow?.set ?? false,
     };
     if (running) view.activeStage = running.stage;
     else if (waiting > 0) view.waitingCount = waiting;
