@@ -3,15 +3,21 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_LOOKUP, SETTINGS_READER, type ProjectLookup, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
+import { PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
 import type { RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
 import { runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
+import { HostGit } from '../sandbox/host-git.js';
+import { DIFF_MAX_BYTES, type SandboxSession } from '../sandbox/sandbox-session.js';
+import { SandboxService } from '../sandbox/sandbox.service.js';
+import { SandboxBusyError, SandboxError } from '../sandbox/sandbox.types.js';
 import { RunGraph } from './run-graph.js';
+import { publishBranch, type PublishOutcome } from './publish.js';
+import { readTools, runSandboxDev, runSandboxQa, runSandboxReview, type ReadTools } from './sandbox-agents.js';
 import { countDiff, formatDuration, formatTokens, honestQaHeadline, honestText, MAX_SEND_BACKS, safePath, type DevOutput, type PlanOutput } from './schemas.js';
-import { stageArchitectDone, stageDevRunning, stagesDone, stagesFailed, stageQaRunning, stageReviewRunning } from './stages.js';
+import { stageArchitectDone, stageDevRunning, stageMeta, stagesDone, stagesFailed, stageQaRunning, stageReviewRunning } from './stages.js';
 
 type RunRow = typeof runs.$inferSelect;
 const STAGE_OF: Record<RunRole, string> = {
@@ -24,6 +30,39 @@ const RESTART_NOTICE = 'The server restarted while this run was in progress.';
 
 /** Thrown inside a worker when the run was cancelled or changed under it: stop quietly. */
 class Stop extends Error {}
+
+/** How long a planning sandbox may wait for a free slot before the Architect plans from the graph only. */
+const PLAN_SANDBOX_WAIT_MS = 15_000;
+/** The part of the real diff placed in a prompt; the full diff stays reachable through the read tools. */
+const PROMPT_DIFF_BYTES = 24_000;
+
+/** One close() call per session, whichever of the abort and the finally block gets there first. */
+function closeOnce(session: SandboxSession, signal: AbortSignal): () => Promise<void> {
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= session.close().catch(() => undefined));
+  if (signal.aborted) void close();
+  else signal.addEventListener('abort', () => void close(), { once: true });
+  return close;
+}
+
+/** A fixed vocabulary for the notice: raw sandbox or git messages never reach the run. */
+function fallbackReason(e: unknown): string {
+  if (e instanceof SandboxBusyError) return 'all sandboxes are busy';
+  const m = e instanceof SandboxError ? e.message : '';
+  if (/^Repository (URL|host) /.test(m) && !/resolved/.test(m)) return 'the repository URL is not usable';
+  if (/^git \w+ failed|could not be resolved/.test(m)) return 'the repository could not be cloned';
+  return 'the sandbox could not start';
+}
+
+const boundedDiff = (diff: string) => (diff.length > PROMPT_DIFF_BYTES ? `${diff.slice(0, PROMPT_DIFF_BYTES)}\n[diff shortened here: read the files for the rest]` : diff);
+const githubBranchUrl = (repoUrl: string, branch: string): string | undefined => {
+  const m = /^(?:https:\/\/)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repoUrl);
+  return m ? `https://github.com/${m[1]}/${m[2]}/tree/${branch}` : undefined;
+};
+/** A model must not claim a push: only the pipeline pushes, after review. */
+const noPushClaim = (text: string) => (/\bpush(ed|ing)?\b/i.test(text) ? 'See the diff.' : text);
+
+type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token: string | null; repoUrl: string };
 
 const failureNotice = (role: RunRole) => `The ${STAGE_OF[role]} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
@@ -44,6 +83,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(PROJECT_LOOKUP) private readonly projects: ProjectLookup,
     private readonly models: ModelRegistry,
     private readonly graph: RunGraph,
+    private readonly sandbox: SandboxService,
+    private readonly git: HostGit,
+    @Inject(REPO_CREDENTIALS) private readonly credentials: RepoCredentials,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -77,6 +119,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         await this.graph.syncRun(done.teamId, done);
       }
     }
+    // containers of dead owners (label-matched by the sandbox service; live ones are never touched)
+    await this.sandbox.sweepOrphans().catch((e: unknown) => this.logger.warn(`Sandbox sweep skipped: ${e instanceof Error ? e.message : String(e)}`));
     return n;
   }
 
@@ -178,8 +222,10 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       const projectName = await this.projectName(row);
       const art = row.artifacts;
       const previous = art?.plan ? planToText(art.plan) : row.plan ? runPlanToText(row.plan) : undefined;
+      const repo = await this.openPlanSandbox(row, signal);
       const layers = buildLayers({
         role: 'architect',
+        sandbox: Boolean(repo),
         pinnedSkills,
         persona,
         task: buildTask('architect', {
@@ -188,7 +234,12 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           ...(previous && feedback ? { previous, feedback } : {}),
         }),
       });
-      const found = await runArchitect(ctx, layers, (q) => this.graph.search(teamId, runId, q));
+      let found: Awaited<ReturnType<typeof runArchitect>>;
+      try {
+        found = await runArchitect(ctx, layers, (q) => this.graph.search(teamId, runId, q), repo?.tools);
+      } finally {
+        await repo?.close(); // closed as soon as the plan is written: nothing waits at the approval gate holding a container
+      }
       let personaCheck = 'persona check unavailable';
       let checkTokens = 0;
       try {
@@ -235,19 +286,120 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  /** Dev, QA and Review with at most MAX_SEND_BACKS send-backs to Dev. */
+  /** A short-lived read-only session (no install, no network) so the plan is grounded in the real repo; undefined means plan from the graph only. */
+  private async openPlanSandbox(row: RunRow, signal: AbortSignal): Promise<{ tools: ReadTools; close: () => Promise<void> } | undefined> {
+    try {
+      const project = await this.projects.findById(row.teamId, row.projectId);
+      if (!project || (await this.sandbox.status()).status !== 'up') return undefined;
+      const token = await this.credentials.getToken(row.teamId, row.projectId);
+      const session = await this.sandbox.open({
+        runId: row.id,
+        teamId: row.teamId,
+        projectId: row.projectId,
+        repoUrl: project.repoUrl,
+        ...(token ? { token } : {}),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(PLAN_SANDBOX_WAIT_MS)]),
+      });
+      const close = closeOnce(session, signal);
+      try {
+        await session.prepare({ install: false });
+      } catch {
+        await close();
+        return undefined;
+      }
+      return { tools: readTools(session, signal), close };
+    } catch (error) {
+      this.logger.log(`Planning ${row.id} without the repository: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Opens and prepares the build sandbox. `reason` (a fixed phrase) means the run must fall back to the text pipeline.
+   * The returned session is already wired to close on abort; the caller closes it in a finally block.
+   */
+  private async openBuildSandbox(row: RunRow, signal: AbortSignal): Promise<BuildSandbox | { reason: string }> {
+    const project = await this.projects.findById(row.teamId, row.projectId);
+    if (!project) return { reason: 'the repository URL is not usable' };
+    if ((await this.sandbox.status()).status !== 'up') return { reason: 'the sandbox runtime or image is not available' };
+    const token = await this.credentials.getToken(row.teamId, row.projectId);
+    let session: SandboxSession;
+    try {
+      session = await this.sandbox.open({
+        runId: row.id,
+        teamId: row.teamId,
+        projectId: row.projectId,
+        repoUrl: project.repoUrl,
+        ...(token ? { token } : {}),
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) throw new Stop();
+      return { reason: fallbackReason(error) };
+    }
+    const close = closeOnce(session, signal);
+    const opened: BuildSandbox = { session, close, token, repoUrl: project.repoUrl };
+    let reported: Promise<unknown> = Promise.resolve();
+    let said = false;
+    const watch = setInterval(() => {
+      if (said || session.phase !== 'installing') return;
+      said = true;
+      reported = this.cas(row, { notice: 'Installing dependencies', stages: stageMeta(row.stages, 'Dev', 'Installing dependencies') });
+    }, 250);
+    try {
+      const prep = await session.prepare();
+      if (prep.install && (prep.install.exitCode !== 0 || prep.install.timedOut)) {
+        await close();
+        return { reason: 'dependency install failed' };
+      }
+    } catch (error) {
+      await close();
+      if (signal.aborted) throw new Stop();
+      this.logger.warn(`Sandbox for ${row.id} could not be prepared: ${error instanceof Error ? error.message : String(error)}`);
+      return { reason: fallbackReason(error) };
+    } finally {
+      clearInterval(watch);
+      await reported.catch(() => undefined);
+    }
+    if (signal.aborted) {
+      await close();
+      throw new Stop();
+    }
+    return opened;
+  }
+
+  /** Picks the mode, then runs the build: the real sandbox when it can be used, the text-only proposal otherwise. */
   private async buildPhase(teamId: string, runId: string, signal: AbortSignal, approvalNote?: string): Promise<void> {
     let row = await this.load(teamId, runId);
-    let role: RunRole = 'dev';
     try {
-      let art: RunArtifacts = row.artifacts ?? {
-        workMs: 0,
-        senders: [],
-        graphSaved: [],
-      };
+      let art: RunArtifacts = row.artifacts ?? { workMs: 0, senders: [], graphSaved: [] };
       const plan = art.plan ?? (row.plan ? runPlanToPlan(row.plan) : undefined);
       if (!plan) throw new Error('run has no plan');
       const projectName = await this.projectName(row);
+      row = await this.step(row, signal, { notice: 'Preparing sandbox', stages: stageMeta(row.stages, 'Dev', 'Preparing sandbox') });
+      const sb = await this.openBuildSandbox(row, signal);
+      if ('reason' in sb) {
+        const fallbackNotice = `Sandbox unavailable: ${sb.reason}. Ran as a text-only proposal.`;
+        art = { ...art, mode: 'text', fallbackNotice };
+        row = await this.step(row, signal, { notice: fallbackNotice, stages: stageMeta(row.stages, 'Dev', 'running'), artifacts: art });
+        return await this.textBuild(row, art, plan, projectName, signal, approvalNote);
+      }
+      art = { ...art, mode: 'sandbox' };
+      try {
+        row = await this.step(row, signal, { artifacts: art });
+        return await this.sandboxBuild(row, art, plan, projectName, signal, approvalNote, sb);
+      } finally {
+        await sb.close();
+      }
+    } catch (error) {
+      await this.fail(row, 'dev', error, signal);
+    }
+  }
+
+  /** The text-only pipeline (the fallback): Dev writes a proposal, QA desk-checks it, nothing runs. Its honesty rules are unchanged. */
+  private async textBuild(row: RunRow, art: RunArtifacts, plan: PlanOutput, projectName: string, signal: AbortSignal, approvalNote?: string): Promise<void> {
+    let role: RunRole = 'dev';
+    try {
       let attempts = row.attempts;
       let feedback: string | undefined;
       let previous: string | undefined;
@@ -296,7 +448,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           const feedbackText = `QA desk check failed: ${qa.output.headline}. ${qa.output.detail} Issues: ${qa.output.issues.join('; ') || 'none listed'}`.slice(0, 1500);
           if (attempts > MAX_SEND_BACKS) return await this.giveUp(row, art, 'QA', `QA still failing after ${MAX_SEND_BACKS} send-backs (${attempts} attempts): needs a human.`);
           art = { ...art, senders: [...art.senders, 'QA'] };
-          row = await this.sendBack(row, signal, art, 'QA', qa.output.headline);
+          row = await this.sendBack(row, signal, art, 'QA', honestQaHeadline('fail', qa.output.headline));
           feedback = feedbackText;
           previous = patchText;
           continue;
@@ -325,7 +477,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         if (review.output.verdict === 'changes') {
           if (attempts > MAX_SEND_BACKS) return await this.giveUp(row, art, 'Review', `Review still asking for changes after ${MAX_SEND_BACKS} send-backs (${attempts} attempts): needs a human.`);
           art = { ...art, senders: [...art.senders, 'Review'] };
-          row = await this.sendBack(row, signal, art, 'Review', review.output.headline);
+          row = await this.sendBack(row, signal, art, 'Review', honestText(review.output.headline, 'changes requested'));
           feedback = `Review asked for changes: ${review.output.headline}. ${review.output.notes.join('; ')}`.slice(0, 1500);
           previous = patchText;
           continue;
@@ -335,6 +487,160 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     } catch (error) {
       await this.fail(row, role, error, signal);
     }
+  }
+
+  /** The real build: Dev, QA and Review work in one sandbox session; QA's verdict is checked against recorded commands; the branch is pushed. */
+  private async sandboxBuild(row: RunRow, art: RunArtifacts, plan: PlanOutput, projectName: string, signal: AbortSignal, approvalNote: string | undefined, sb: BuildSandbox): Promise<void> {
+    const { session } = sb;
+    let role: RunRole = 'dev';
+    try {
+      let attempts = row.attempts;
+      let feedback: string | undefined;
+      let askedAgain = false;
+      for (;;) {
+        attempts++;
+        role = 'dev';
+        row = await this.step(row, signal, {
+          stage: 'Dev',
+          attempts,
+          notice: 'Dev working',
+          stages: stageMeta(stageDevRunning(row.stages, attempts, art.senders), 'Dev', 'Dev working'),
+        });
+        let t = Date.now();
+        const dev = await this.devSandbox(row, signal, session, buildTask('dev', { request: row.request, projectName, plan, sandbox: true, ...(approvalNote ? { approvalNote } : {}), ...(feedback ? { feedback } : {}) }));
+        const devMs = Date.now() - t;
+        const files = await session.numstat();
+        if (!files.length) {
+          // nothing changed: Dev gets one more try, then the run fails honestly
+          if (askedAgain) return await this.giveUp(row, art, 'Dev', 'Dev did not change any files after being asked twice: needs a human.');
+          askedAgain = true;
+          feedback = 'You made no changes to the workspace. Implement the plan now by writing files with write_file.';
+          art = { ...art, workMs: art.workMs + devMs };
+          row = await this.step(row, signal, { artifacts: art, notice: `Dev made no changes (attempt ${attempts}): asking again.` });
+          continue;
+        }
+        // the real diff is the artifact (up to the 2 MB publish cap); a truncated one is stored as such and never pushed
+        const diff = await session.diff({ maxBytes: DIFF_MAX_BYTES });
+        art = { ...art, patchText: diff.diff, patchTruncated: diff.truncated, sandbox: { summary: dev.summary, files }, workMs: art.workMs + devMs };
+        const shownDiff = boundedDiff(diff.diff);
+
+        row = await this.step(row, signal, {
+          stage: 'QA',
+          stages: stageMeta(stageQaRunning(row.stages, formatDuration(devMs)), 'QA', 'QA running tests'),
+          notice: 'QA running tests',
+          artifacts: art,
+        });
+        role = 'qa';
+        t = Date.now();
+        const qa = await this.qaSandbox(row, signal, session, buildTask('qa', { request: row.request, projectName, plan, patch: shownDiff, sandbox: true }));
+        const qaMs = Date.now() - t;
+        const grounded = qa.grounded;
+        art = { ...art, sandbox: { ...art.sandbox!, qa: grounded }, workMs: art.workMs + qaMs };
+        if (grounded.verdict === 'fail') {
+          feedback = `QA failed: ${grounded.headline}. ${grounded.issues.length ? `Issues: ${grounded.issues.join('; ')}. ` : ''}${grounded.detail}`.slice(0, 2500);
+          if (attempts > MAX_SEND_BACKS) return await this.giveUp(row, art, 'QA', `QA still failing after ${MAX_SEND_BACKS} send-backs (${attempts} attempts): needs a human.`);
+          art = { ...art, senders: [...art.senders, 'QA'] };
+          row = await this.sendBack(row, signal, art, 'QA', grounded.headline);
+          continue;
+        }
+
+        row = await this.step(row, signal, {
+          stage: 'Review',
+          stages: stageMeta(stageReviewRunning(row.stages, formatDuration(qaMs)), 'Review', 'Reviewing'),
+          notice: 'Reviewing',
+          artifacts: art,
+        });
+        role = 'review';
+        t = Date.now();
+        const review = await this.reviewSandbox(row, signal, session, buildTask('review', { request: row.request, projectName, plan, patch: shownDiff, qaReport: `${grounded.headline}\n${grounded.detail}`, sandbox: true }));
+        const reviewMs = Date.now() - t;
+        art = { ...art, review: review.output, workMs: art.workMs + reviewMs };
+        if (review.output.verdict === 'changes') {
+          feedback = `Review asked for changes: ${review.output.headline}. ${review.output.notes.join('; ')}`.slice(0, 1500);
+          if (attempts > MAX_SEND_BACKS) return await this.giveUp(row, art, 'Review', `Review still asking for changes after ${MAX_SEND_BACKS} send-backs (${attempts} attempts): needs a human.`);
+          art = { ...art, senders: [...art.senders, 'Review'] };
+          row = await this.sendBack(row, signal, art, 'Review', noPushClaim(review.output.headline));
+          continue;
+        }
+
+        row = await this.step(row, signal, { stages: stageMeta(row.stages, 'Review', 'Publishing branch'), notice: 'Publishing branch', artifacts: art });
+        const outcome = await publishBranch({
+          git: this.git,
+          repoUrl: sb.repoUrl,
+          token: sb.token,
+          branch: row.branch,
+          ...(session.baseCommit ? { baseCommit: session.baseCommit } : {}),
+          patch: diff.diff,
+          truncated: diff.truncated,
+          runId: row.id,
+        });
+        if (signal.aborted) throw new Stop();
+        return await this.finishSandbox(row, signal, { ...art, branchPushed: outcome.pushed }, attempts, plan, formatDuration(reviewMs), outcome, sb.repoUrl);
+      }
+    } catch (error) {
+      await this.fail(row, role, error, signal);
+    }
+  }
+
+  private async devSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
+    const { persona, pinnedSkills, ctx } = await this.context(row, 'dev', signal);
+    return runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task }), session);
+  }
+
+  private async qaSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
+    const { persona, pinnedSkills, ctx } = await this.context(row, 'qa', signal);
+    return runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task }), session);
+  }
+
+  private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
+    const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
+    return runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session);
+  }
+
+  private async finishSandbox(row: RunRow, signal: AbortSignal, art: RunArtifacts, attempts: number, plan: PlanOutput, reviewMeta: string, outcome: PublishOutcome, repoUrl: string): Promise<void> {
+    const { sandbox, review } = art;
+    const qa = sandbox?.qa;
+    if (!sandbox || !qa || !review) throw new Error('missing stage output');
+    const saved = art.graphSaved.filter((k) => k !== 'plan');
+    const plannedBefore = art.graphSaved.includes('plan');
+    const kinds: [Parameters<RunGraph['saveArtifact']>[2], string, string][] = [
+      ['patch', `Patch: ${row.request}`, `${sandbox.summary} (${sandbox.files.length} file${sandbox.files.length === 1 ? '' : 's'} changed)`],
+      ['test-report', `Test report: ${row.request}`, `${qa.headline}. ${qa.detail}`],
+      ['review', `Review: ${row.request}`, `${review.headline}. ${review.notes.join(' ')}`],
+    ];
+    for (const [kind, title, summary] of kinds) if (await this.graph.saveArtifact(row.teamId, row, kind, title, summary)) saved.push(kind);
+    const total = saved.length + (plannedBefore ? 1 : 0);
+    const sendBacks = Math.max(0, attempts - 1);
+    const graphLines = total
+      ? [`Saved to the knowledge graph: ${total} artifact${total === 1 ? '' : 's'}`, ...(plan.decision ? [`Decision: ${plan.decision.title}`] : [])]
+      : ['The knowledge graph was unavailable: nothing from this run was saved'];
+    const branchUrl = outcome.pushed ? githubBranchUrl(repoUrl, row.branch) : undefined;
+    const result: RunResult = {
+      minutes: Math.max(1, Math.round(art.workMs / 60_000)),
+      sendBacks,
+      files: sandbox.files,
+      qa: {
+        headline: qa.headline,
+        detail: `${qa.detail}${sendBacks ? ` Finished on attempt ${attempts} after ${sendBacks} send-back${sendBacks === 1 ? '' : 's'}.` : ''}`,
+        commands: qa.commands,
+      },
+      review: {
+        headline: `Reviewed · ${noPushClaim(review.headline)}`,
+        notes: [...review.notes.map(noPushClaim), outcome.pushed ? `Pushed to ${row.branch}.` : outcome.notice],
+      },
+      graph: graphLines,
+      ...(branchUrl ? { branchUrl } : {}),
+    };
+    if (signal.aborted) throw new Stop();
+    const done = await this.cas(row, {
+      status: 'done',
+      stage: 'Done',
+      stages: stagesDone(row.stages, attempts, art.senders, reviewMeta),
+      notice: outcome.pushed ? null : outcome.notice,
+      result,
+      artifacts: { ...art, graphSaved: [...saved, ...(plannedBefore ? ['plan'] : [])] },
+    });
+    if (done) await this.graph.syncRun(row.teamId, done);
   }
 
   private async devStep(row: RunRow, signal: AbortSignal, task: string) {
@@ -355,9 +661,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     return runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task }));
   }
 
-  private sendBack(row: RunRow, signal: AbortSignal, art: RunArtifacts, from: 'QA' | 'Review', headline: string): Promise<RunRow> {
+  /** `text` is already honest for its mode (desk-check wording in text mode, the grounded headline in sandbox mode). */
+  private sendBack(row: RunRow, signal: AbortSignal, art: RunArtifacts, from: 'QA' | 'Review', text: string): Promise<RunRow> {
     const n = row.attempts + 1;
-    const text = from === 'QA' ? honestQaHeadline('fail', headline) : honestText(headline, 'changes requested');
     return this.step(row, signal, {
       stage: 'Dev',
       stages: stageDevRunning(row.stages, n, art.senders),
@@ -366,7 +672,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     });
   }
 
-  private async giveUp(row: RunRow, art: RunArtifacts, label: 'QA' | 'Review', notice: string): Promise<void> {
+  private async giveUp(row: RunRow, art: RunArtifacts, label: 'Dev' | 'QA' | 'Review', notice: string): Promise<void> {
     const failed = await this.cas(row, {
       status: 'failed',
       stage: 'Failed',
@@ -417,7 +723,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       status: 'done',
       stage: 'Done',
       stages: stagesDone(row.stages, attempts, art.senders, reviewMeta),
-      notice: null,
+      notice: art.fallbackNotice ?? null,
       result,
       artifacts: {
         ...art,

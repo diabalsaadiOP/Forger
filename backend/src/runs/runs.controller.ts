@@ -30,6 +30,18 @@ export class RunsController {
     return this.runs.get(id);
   }
 
+  /** The real diff as a download. `nosniff` plus text/plain: the content comes from a sandbox and is never rendered. */
+  @Get('runs/:id/patch')
+  async patch(@Param('id', { schema: idSchema }) id: string) {
+    return new Response(await this.runs.patch(id), {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${id}.patch"`,
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
   @Post('runs/:id/approve')
   @HttpCode(200)
   approve(@Param('id', { schema: idSchema }) id: string, @Body({ schema: approveSchema }) body: { note?: string }) {

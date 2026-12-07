@@ -15,8 +15,10 @@ import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
+import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
+import { FakeSandboxService } from './fake-sandbox.js';
 import { happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
 
 // The real AppModule on a throwaway schema, ModelRegistry returning a scripted mock model: no Google calls.
@@ -95,6 +97,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       .useValue(db)
       .overrideProvider(Neo4jService)
       .useValue(graph)
+      .overrideProvider(SandboxService)
+      .useValue(new FakeSandboxService()) // sandbox unavailable: every run takes the text-only path covered here (the sandbox path is in pipeline-sandbox.e2e-spec.ts)
       .overrideProvider(CurrentTeam)
       .useValue({ teamId: g.teamId, team: { id: g.teamId, name: 'Test team' }, user: { name: 'Diab', role: 'owner' } })
       .compile();
@@ -152,7 +156,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     await http().post(`/api/runs/${id}/approve`).send({ note: 'keep it small' }).expect(200);
     const run = await waitFor(id, 'done');
     expect(run).toMatchObject({ stage: 'Done', branchPushed: false });
-    expect(run.notice).toBeUndefined();
+    expect(run.notice).toBe('Sandbox unavailable: the sandbox runtime or image is not available. Ran as a text-only proposal.');
     expect(run.stages.every((s: { state: string }) => s.state === 'done')).toBe(true);
     expect(run.stages[1].meta).toBe('Diab');
     expect(run.result.files).toEqual([

@@ -70,3 +70,6 @@ export function stagesDone(stages: RunStage[], attempts: number, senders: string
 export function stagesFailed(stages: RunStage[], label: string): RunStage[] {
   return stages.map((s) => (s.label === label ? { label, state: 'done', note: { text: 'failed', tone: 'bad' } } : s.state === 'current' || s.state === 'gate' ? pending(s.label) : s));
 }
+
+/** Sets the meta text of one stage (the phase text the UI shows while the run works). */
+export const stageMeta = (stages: RunStage[], label: string, meta: string): RunStage[] => stages.map((s) => (s.label === label ? { ...s, meta } : s));

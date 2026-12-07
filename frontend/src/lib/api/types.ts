@@ -85,9 +85,11 @@ export type RunResult = {
   minutes: number;
   sendBacks: number;
   files: { path: string; added: number; removed: number }[];
-  qa: { headline: string; detail: string };
+  qa: { headline: string; detail: string; commands?: { command: string; exitCode: number; timedOut: boolean }[] }; // commands: sandbox mode only
   review: { headline: string; notes: string[] };
   graph: string[];
+  branchUrl?: string; // only after a successful push to a github.com repository
+  patchAvailable?: boolean; // true when GET /api/runs/:id/patch answers 200
 };
 
 export type RunDetail = {
@@ -107,6 +109,7 @@ export type RunDetail = {
   plan?: RunPlan;
   result?: RunResult; // set when done
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
+  mode?: "sandbox" | "text"; // set once the build started; absent = text
 };
 
 export type ToolCall = { name: string; input: string; result: string };

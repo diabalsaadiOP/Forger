@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import type { HostGit } from './host-git.js';
@@ -21,6 +21,10 @@ const WORKSPACE = '/workspace';
 export const OUTPUT_CAP = 16 * 1024;
 const READ_CAP = 64 * 1024;
 const DIFF_CAP = 256 * 1024;
+/** The most `diff({ maxBytes })` may ask for: the publish cap of the pipeline. */
+export const DIFF_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_INSTALLS = 3;
+const DIR_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const WRITE_CAP = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -104,7 +108,8 @@ export class SandboxSession {
     });
   }
 
-  async prepare(): Promise<PrepareResult> {
+  /** `install: false` (read-only planning sessions): clone and copy in, then detach the network at once, no dependency install. */
+  async prepare({ install: doInstall = true }: { install?: boolean } = {}): Promise<PrepareResult> {
     this.assertOpen();
     let cloneDir: string | undefined;
     try {
@@ -135,8 +140,11 @@ export class SandboxSession {
       }
       await this.runtime.copyIn(this.containerId, `${cloneDir}/.`, WORKSPACE);
 
-      this.phase = 'installing';
-      const install = await this.runInstall(cloneDir);
+      let install: PrepareResult['install'] = null;
+      if (doInstall) {
+        this.phase = 'installing';
+        install = await this.runInstall(cloneDir);
+      }
       this.assertOpen();
 
       // Phase 2: no network at all, and prove it.
@@ -153,22 +161,50 @@ export class SandboxSession {
     }
   }
 
+  /** Install commands for the repo root and one level of subdirectories (max MAX_INSTALLS), each run in its own directory. */
   private async runInstall(cloneDir: string): Promise<PrepareResult['install']> {
-    let argv: string[] | null = null;
-    let label = '';
+    type Step = { label: string; argv: string[]; cwd: string };
+    const steps: Step[] = [];
     if (this.input.installCommand) {
-      label = this.input.installCommand;
-      argv = ['sh', '-c', this.input.installCommand];
+      steps.push({ label: this.input.installCommand, argv: ['sh', '-c', this.input.installCommand], cwd: WORKSPACE });
     } else {
-      const has = async (f: string) => (await lstat(join(cloneDir, f)).catch(() => null))?.isFile() === true;
-      if (await has('package-lock.json')) [label, argv] = ['npm ci', ['npm', 'ci']];
-      else if (await has('pnpm-lock.yaml')) [label, argv] = ['corepack pnpm install --frozen-lockfile', ['corepack', 'pnpm', 'install', '--frozen-lockfile']];
-      else if (await has('yarn.lock')) [label, argv] = ['corepack yarn install --frozen-lockfile', ['corepack', 'yarn', 'install', '--frozen-lockfile']];
+      const has = async (dir: string, f: string) => (await lstat(join(cloneDir, dir, f)).catch(() => null))?.isFile() === true;
+      const detect = async (dir: string): Promise<Omit<Step, 'cwd'> | null> => {
+        if (await has(dir, 'package-lock.json')) return { label: 'npm ci', argv: ['npm', 'ci'] };
+        if (await has(dir, 'pnpm-lock.yaml')) return { label: 'corepack pnpm install --frozen-lockfile', argv: ['corepack', 'pnpm', 'install', '--frozen-lockfile'] };
+        if (await has(dir, 'yarn.lock')) return { label: 'corepack yarn install --frozen-lockfile', argv: ['corepack', 'yarn', 'install', '--frozen-lockfile'] };
+        return null;
+      };
+      const root = await detect('.');
+      if (root) steps.push({ ...root, cwd: WORKSPACE });
+      // Directory names come from the (untrusted) repository: only plain names, never hidden, passed as an argv value (no shell).
+      const subdirs = (await readdir(cloneDir, { withFileTypes: true }))
+        .filter((d) => d.isDirectory() && !d.isSymbolicLink() && DIR_NAME_RE.test(d.name) && d.name !== 'node_modules')
+        .map((d) => d.name)
+        .sort();
+      for (const name of subdirs) {
+        if (steps.length >= MAX_INSTALLS) break;
+        const found = await detect(name);
+        if (found) steps.push({ label: `${found.label} (in ${name}/)`, argv: found.argv, cwd: `${WORKSPACE}/${name}` });
+      }
     }
-    if (!argv) return null;
+    if (steps.length === 0) return null;
     // shortcut: dependency lifecycle scripts run during install (with network, no secrets in the container); add --ignore-scripts as a setting if that becomes a concern.
-    const res = await this.exec(['env', 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0', ...argv], { timeoutMs: INSTALL_TIMEOUT_MS, cwd: WORKSPACE });
-    return { command: label, ...this.shape(res) };
+    const results: RunResult[] = [];
+    for (const step of steps) {
+      const res = await this.exec(['env', 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0', ...step.argv], { timeoutMs: INSTALL_TIMEOUT_MS, cwd: step.cwd });
+      results.push(this.shape(res));
+      this.assertOpen();
+      if (res.exitCode !== 0 || res.timedOut) break; // the first failure is the answer: later installs would only add noise
+    }
+    const failed = results.find((r) => r.exitCode !== 0 || r.timedOut);
+    const last = failed ?? results[results.length - 1]!;
+    return {
+      command: steps.slice(0, results.length).map((s) => s.label).join(' ; '),
+      ...last,
+      stdout: results.length > 1 ? results.map((r) => r.stdout).join('\n').slice(-OUTPUT_CAP) : last.stdout,
+      stderr: results.length > 1 ? results.map((r) => r.stderr).join('\n').slice(-OUTPUT_CAP) : last.stderr,
+    };
   }
 
   private shape(r: ExecResult): RunResult {
@@ -259,16 +295,35 @@ export class SandboxSession {
   }
 
   /** The real `git diff` of the workspace against the base commit (new files included). Bounded; `truncated` says so. */
-  async diff(): Promise<{ diff: string; truncated: boolean }> {
+  async diff({ maxBytes = DIFF_CAP }: { maxBytes?: number } = {}): Promise<{ diff: string; truncated: boolean }> {
     this.assertReady();
+    const cap = Math.min(Math.max(Math.floor(maxBytes), 1024), DIFF_MAX_BYTES);
     const r = await this.serial(() =>
       this.exec(['sh', '-c', `cd /workspace && ${GIT} add -A -N -- . && ${GIT} diff --binary --no-color --no-ext-diff --no-textconv "$1"`, 'sh', this.baseCommit as string], {
-        maxOutputBytes: DIFF_CAP,
+        maxOutputBytes: cap,
         cwd: WORKSPACE,
       }),
     );
     if (r.exitCode !== 0 && !r.truncated) throw new SandboxError('Could not compute the diff.');
     return { diff: r.stdout, truncated: r.truncated };
+  }
+
+  /** `git diff --numstat` of the workspace against the base commit: the real per-file line counts (binary files count 0/0). */
+  async numstat(): Promise<{ path: string; added: number; removed: number }[]> {
+    this.assertReady();
+    const r = await this.serial(() =>
+      this.exec(['sh', '-c', `cd /workspace && ${GIT} add -A -N -- . && ${GIT} diff --numstat -z --no-renames "$1"`, 'sh', this.baseCommit as string], {
+        maxOutputBytes: OUTPUT_CAP * 4,
+        cwd: WORKSPACE,
+      }),
+    );
+    if (r.exitCode !== 0) throw new SandboxError('Could not count the changes.');
+    const files: { path: string; added: number; removed: number }[] = [];
+    for (const rec of r.stdout.split('\0').filter(Boolean).slice(0, MAX_LISTED)) {
+      const m = /^(\d+|-)\t(\d+|-)\t([^]+)$/.exec(rec);
+      if (m) files.push({ path: m[3]!, added: m[1] === '-' ? 0 : Number(m[1]), removed: m[2] === '-' ? 0 : Number(m[2]) });
+    }
+    return files;
   }
 
   async changedFiles(): Promise<string[]> {

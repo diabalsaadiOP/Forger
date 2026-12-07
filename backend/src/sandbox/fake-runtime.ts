@@ -5,6 +5,7 @@ export class FakeRuntime implements ContainerRuntime {
   containers = new Map<string, ContainerSpec['labels']>();
   calls: string[] = [];
   execs: string[][] = [];
+  execOpts: ExecOptions[] = [];
   execResult: (argv: string[]) => Partial<ExecResult> = (argv) => (argv.join(' ').includes('/sys/class/net') ? { stdout: 'lo\n' } : {});
   imageOk = true;
   private n = 0;
@@ -15,8 +16,9 @@ export class FakeRuntime implements ContainerRuntime {
     this.calls.push('create');
     return Promise.resolve(id);
   }
-  exec(_id: string, argv: string[], _opts: ExecOptions): Promise<ExecResult> {
+  exec(_id: string, argv: string[], opts: ExecOptions): Promise<ExecResult> {
     this.execs.push(argv);
+    this.execOpts.push(opts);
     return Promise.resolve({ exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, ...this.execResult(argv) });
   }
   copyIn(): Promise<void> {

@@ -66,6 +66,13 @@ export class RunsService {
     return this.detail(await this.row(id));
   }
 
+  /** The stored real diff of a sandbox run, as data. 404 when the run (of this team) has none. */
+  async patch(id: string): Promise<string> {
+    const text = (await this.row(id)).artifacts?.patchText;
+    if (!text) throw new NotFoundException('This run has no patch.');
+    return text;
+  }
+
   async runSetup(projectId: string) {
     const project = await this.requireProject(projectId);
     const view = await this.view.get(this.teamId, projectId);
@@ -222,11 +229,12 @@ export class RunsService {
       startedAt: r.startedAt.toISOString(),
       startedBy: r.startedBy,
       stages: r.stages,
-      branchPushed: false, // shortcut: becomes true when the sandbox pushes forger/<run-id> (M5)
+      branchPushed: r.artifacts?.branchPushed === true, // set by the pipeline only after a real push
     };
+    if (r.artifacts?.mode) detail.mode = r.artifacts.mode;
     if (r.notice) detail.notice = r.notice;
     if (r.plan) detail.plan = r.plan;
-    if (r.result) detail.result = r.result;
+    if (r.result) detail.result = { ...r.result, patchAvailable: Boolean(r.artifacts?.patchText) };
     return detail;
   }
 
