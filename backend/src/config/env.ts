@@ -11,6 +11,13 @@ export const envSchema = z.object({
   NEO4J_DATABASE: z.string().min(1),
   // Optional so the app and its tests boot without it; AI calls answer 503 until it is set.
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1).optional(),
+  // Encrypts stored repo tokens (AES-256-GCM). Optional so the app boots without it; saving a token answers 503 until it is set.
+  FORGER_SECRET: z.string().min(32).optional(),
+  // The sandbox: a Docker-compatible CLI (`kiri`, `podman` or `docker`) that runs one locked-down container per run.
+  SANDBOX_RUNTIME_BIN: z.string().min(1).default('kiri'),
+  SANDBOX_IMAGE: z.string().min(1).default('docker.io/library/node:22-bookworm'),
+  SANDBOX_MAX_CONCURRENT: z.coerce.number().int().min(1).max(16).default(2),
+  SANDBOX_LIFETIME_MINUTES: z.coerce.number().int().min(1).max(120).default(30),
 });
 
 export type Env = z.infer<typeof envSchema>;
