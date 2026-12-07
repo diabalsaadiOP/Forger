@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
 import { diffTotals, runStats, timeAgo } from "@/lib/format";
 import { statusPresentation } from "@/lib/run-poll";
+import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy } from "@/lib/run-view";
 import { ApprovalFooter, CancelRunButton, CopyBranchButton } from "./run-actions";
 import { RunProgress } from "./run-progress";
 
@@ -33,6 +34,7 @@ const list = "m-0 flex list-none flex-col gap-[7px] p-0 text-[13px] text-text3";
 function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
   const status = statusPresentation(run.status, run.stage);
   const meta = "flex flex-wrap gap-3.5 mt-2 text-[13px] text-muted";
+  const outcome = run.result ? runOutcome(run, run.result) : null;
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -59,12 +61,23 @@ function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
         </div>
       </div>
       {run.result ? (
-        <div className="flex gap-2.5">
-          {run.branchPushed !== false && <CopyBranchButton branch={run.branch} />}
-          {run.branchPushed !== false && (
-            <a href={`https://${run.repoUrl}/tree/${run.branch}`} target="_blank" rel="noopener noreferrer" className={buttonClasses("primary")}>
+        <div className="flex flex-wrap gap-2.5">
+          {outcome?.kind === "legacy" && <CopyBranchButton branch={run.branch} />}
+          {outcome?.kind === "pushed" && <CopyBranchButton branch={run.branch} />}
+          {(outcome?.kind === "legacy" || outcome?.kind === "pushed") && (
+            <a
+              href={outcome.kind === "pushed" ? outcome.url : `https://${run.repoUrl}/tree/${run.branch}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses("primary")}
+            >
               Open on GitHub
               <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+          {run.result.patchAvailable && (
+            <a href={patchUrl(process.env.NEXT_PUBLIC_API_URL, run.id)} download={`${run.id}.patch`} className={buttonClasses("secondary")}>
+              Download patch
             </a>
           )}
         </div>
@@ -154,19 +167,20 @@ function ContextAside({ plan }: { plan: RunPlan }) {
   );
 }
 
-/** What the run is doing while no plan exists yet: the Architect is writing it, or a later stage is working. */
+/** What the run is doing while no plan exists yet (the Architect is writing it) or while a later stage works. */
 function WorkingPanel({ run }: { run: RunDetail }) {
-  const architect = /architect/i.test(run.stage);
+  const meta = run.stages.find((s) => s.state === "current")?.meta;
+  const { title, body } = workingCopy(run.stage, meta);
   return (
     <section aria-label="Run progress" role="status" className="flex min-w-0 flex-[999_1_460px] flex-col gap-2 rounded-lg border border-border bg-panel px-5 py-6">
       <div className="flex items-center gap-2.5 font-semibold">
-        <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-info border-t-transparent motion-reduce:animate-none" />
-        {architect ? "The architect is writing the plan" : `${run.stage} is working`}
+        <span aria-hidden className="size-4 shrink-0 animate-spin rounded-full border-2 border-info border-t-transparent motion-reduce:animate-none" />
+        {title}
       </div>
       <p className="m-0 text-[13px] leading-normal text-text3">
-        {architect ? "It reads your request and the project's code and decisions, then proposes a plan for you to approve." : "This page updates by itself when the stage changes."}
-        {" "}You can leave this page: the run keeps going.
+        {body} You can leave this page: the run keeps going.
       </p>
+      {run.notice && <p className="m-0 break-words text-[13px] leading-normal text-text2">{run.notice}</p>}
     </section>
   );
 }
@@ -179,9 +193,9 @@ function EndedNotice({ run, projectId }: { run: RunDetail; projectId: string }) 
     <div role={failed ? "alert" : "status"} className={`flex flex-col gap-2 rounded-lg border bg-panel px-5 py-4 ${failed ? "border-bad" : "border-border"}`}>
       <div className={`flex items-center gap-2 font-semibold ${toneText[p.tone]}`}>
         <span aria-hidden>{p.icon}</span>
-        {failed ? "This run failed" : "This run was cancelled"}
+        {failed ? `This run failed at ${run.stage}` : "This run was cancelled"}
       </div>
-      {run.notice && <p className="m-0 text-[13.5px] leading-normal text-text2">{run.notice}</p>}
+      {run.notice && <p className="m-0 break-words text-[13.5px] leading-normal text-text2">{run.notice}</p>}
       <Link href={`/projects/${projectId}`} className="w-fit text-[13px] text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
         Back to {run.projectName}
       </Link>
@@ -197,8 +211,51 @@ function Delta({ added, removed }: { added: number; removed: number }) {
   );
 }
 
-function Result({ run, result }: { run: RunDetail; result: RunResult }) {
+const COMMANDS_SHOWN = 4;
+
+function CommandRow({ c }: { c: QaCommand }) {
+  const e = exitPresentation(c);
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-divider py-2 first:border-t-0">
+      <code className="min-w-0 flex-[1_1_160px] break-all font-mono text-xs text-text2">{c.command}</code>
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs ${e.ok ? "text-good" : "text-bad"}`}>
+        <span aria-hidden>{e.icon}</span>
+        {e.label}
+      </span>
+    </li>
+  );
+}
+
+/** The commands QA really ran, with exit codes as words. Collapsed after the first few. */
+function QaCommands({ commands }: { commands?: QaCommand[] }) {
+  if (!commands?.length) return <p className="m-0 mt-2.5 text-[13px] text-text3">No commands were recorded.</p>;
+  const head = commands.slice(0, COMMANDS_SHOWN);
+  const rest = commands.slice(COMMANDS_SHOWN);
+  return (
+    <div className="mt-2.5">
+      <div className="text-xs text-muted">Commands run · {commands.length}</div>
+      <ul className="m-0 mt-1 list-none p-0">
+        {head.map((c, i) => (
+          <CommandRow key={i} c={c} />
+        ))}
+      </ul>
+      {rest.length > 0 && (
+        <details className="group">
+          <summary className="w-fit cursor-pointer text-[13px] text-accent focus-visible:outline-2 focus-visible:outline-accent">Show {rest.length} more</summary>
+          <ul className="m-0 mt-1 list-none p-0">
+            {rest.map((c, i) => (
+              <CommandRow key={i} c={c} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Result({ run, result, projectId }: { run: RunDetail; result: RunResult; projectId: string }) {
   const totals = diffTotals(result.files);
+  const outcome = runOutcome(run, result);
   return (
     <div className="flex flex-wrap items-start gap-5">
       <section aria-labelledby="branch" className="min-w-0 flex-[999_1_480px] overflow-hidden rounded-lg border border-border bg-panel">
@@ -210,7 +267,31 @@ function Result({ run, result }: { run: RunDetail; result: RunResult }) {
             {result.files.length} files · <Delta {...totals} />
           </span>
         </div>
-        {run.branchPushed === false && <p className="m-0 border-b border-divider px-5 py-2.5 text-[13px] text-text3">{PROPOSAL_NOTE}</p>}
+        {outcome.kind === "proposal" && <p className="m-0 border-b border-divider px-5 py-2.5 text-[13px] text-text3">{PROPOSAL_NOTE}</p>}
+        {outcome.kind === "pushed" && (
+          <p className="m-0 border-b border-divider px-5 py-2.5 text-[13px] text-text3">
+            <span aria-hidden className="text-good">✓ </span>
+            Pushed to GitHub as <span className="break-all font-mono">{run.branch}</span>.
+          </p>
+        )}
+        {outcome.kind === "pushed-unsafe" && (
+          <p className="m-0 break-all border-b border-divider px-5 py-2.5 text-[13px] text-text3">
+            <span aria-hidden className="text-warn">◆ </span>
+            The backend reported a branch address that is not a GitHub link, so it is shown as text: <span className="font-mono">{outcome.text}</span>
+          </p>
+        )}
+        {outcome.kind === "not-pushed" && (
+          <div role="note" className="flex flex-col gap-1 border-b border-divider bg-warn/3 px-5 py-3 text-[13px] leading-normal text-text2">
+            <span className="font-semibold text-warn">
+              <span aria-hidden>◆ </span>Nothing was pushed
+            </span>
+            {outcome.reason && <span className="break-words">{outcome.reason}</span>}
+            {result.patchAvailable && <span className="text-text3">The change is available as a patch.</span>}
+            <Link href={`/projects/${projectId}/settings`} className="w-fit text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              Set a repository token in project settings
+            </Link>
+          </div>
+        )}
         <ul className={`m-0 list-none p-0 font-mono text-[12.5px]`}>
           {result.files.map((f) => (
             <li key={f.path} className="flex justify-between gap-3 border-b border-divider px-5 py-2.5 last:border-b-0">
@@ -222,8 +303,9 @@ function Result({ run, result }: { run: RunDetail; result: RunResult }) {
       </section>
       <aside aria-label="Run summary" className="flex flex-[1_1_320px] flex-col gap-3.5">
         <SidePanel title={/desk check/i.test(result.qa.headline) ? "QA · desk check" : "QA"}>
-          <div className="font-semibold text-good">{result.qa.headline}</div>
-          <p className="m-0 mt-1.5 text-[13px] leading-normal text-text3">{result.qa.detail}</p>
+          <div className={`font-semibold ${toneText[qaTone(run, result.qa)]}`}>{result.qa.headline}</div>
+          <p className="m-0 mt-1.5 whitespace-pre-line break-words text-[13px] leading-normal text-text3">{result.qa.detail}</p>
+          {run.mode === "sandbox" && <QaCommands commands={result.qa.commands} />}
         </SidePanel>
         <SidePanel title="Review">
           <div className="font-semibold">{result.review.headline}</div>
@@ -251,6 +333,10 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
   const run = await api.getRun(runId);
   if (!run || run.projectId !== id) notFound(); // a run only opens under its own project
 
+  // A sandbox run keeps its plan while Dev, QA and Review work: show the phase next to it.
+  const sandboxWorking = run.mode === "sandbox" && run.status === "running" && !!run.plan && !/architect|approval/i.test(run.stage);
+  // The notice already sits inside the working panel or the not-pushed note in these cases.
+  const noticeShownBelow = (run.status === "running" && (!run.plan || sandboxWorking)) || (!!run.result && runOutcome(run, run.result).kind === "not-pushed");
   return (
     <div className="flex flex-col gap-5">
       <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
@@ -259,7 +345,7 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
       <Header run={run} projectId={id} />
       <RunProgress status={run.status} />
       {(run.status === "failed" || run.status === "cancelled") && <EndedNotice run={run} projectId={id} />}
-      {run.notice && run.status !== "failed" && run.status !== "cancelled" && (
+      {run.notice && run.status !== "failed" && run.status !== "cancelled" && !noticeShownBelow && (
         <p role="status" className="m-0 rounded-md border border-border bg-panel px-3.5 py-2.5 text-[13px] text-text3">
           {run.notice}
         </p>
@@ -267,7 +353,7 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
       {run.result ? (
         <>
           <StageList stages={run.stages} orientation="horizontal" />
-          <Result run={run} result={run.result} />
+          <Result run={run} result={run.result} projectId={id} />
         </>
       ) : (
         <div className="flex flex-wrap items-start gap-5">
@@ -276,7 +362,14 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
           </div>
           {run.plan ? (
             <>
-              <PlanPanel plan={run.plan} run={run} projectId={id} />
+              {sandboxWorking ? (
+                <div className="grid min-w-0 flex-[999_1_460px] content-start gap-5">
+                  <WorkingPanel run={run} />
+                  <PlanPanel plan={run.plan} run={run} projectId={id} />
+                </div>
+              ) : (
+                <PlanPanel plan={run.plan} run={run} projectId={id} />
+              )}
               <ContextAside plan={run.plan} />
             </>
           ) : (

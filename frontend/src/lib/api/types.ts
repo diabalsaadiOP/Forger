@@ -85,9 +85,11 @@ export type RunResult = {
   minutes: number;
   sendBacks: number;
   files: { path: string; added: number; removed: number }[];
-  qa: { headline: string; detail: string };
+  qa: { headline: string; detail: string; commands?: { command: string; exitCode: number; timedOut: boolean }[] }; // commands: what QA really ran (sandbox mode)
   review: { headline: string; notes: string[] };
   graph: string[];
+  branchUrl?: string; // sandbox mode, only after a successful push
+  patchAvailable?: boolean; // sandbox mode: GET /api/runs/:id/patch has a patch
 };
 
 export type RunDetail = {
@@ -104,6 +106,7 @@ export type RunDetail = {
   startedBy: string;
   stages: RunStage[];
   notice?: string;
+  mode?: "sandbox" | "text"; // undefined for seeded and mock runs
   plan?: RunPlan;
   result?: RunResult; // set when done
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.

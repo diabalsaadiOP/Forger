@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import { exitPresentation, patchUrl, qaTone, runOutcome, safeGithubUrl, workingCopy } from "./run-view";
+
+describe("safeGithubUrl", () => {
+  it("accepts https GitHub branch URLs", () => {
+    expect(safeGithubUrl("https://github.com/o/r/tree/forger/run-1")).toBe("https://github.com/o/r/tree/forger/run-1");
+    expect(safeGithubUrl("https://www.github.com/o/r")).toBe("https://www.github.com/o/r");
+  });
+  it("rejects hostile or odd values", () => {
+    for (const bad of [
+      undefined,
+      "",
+      "javascript:alert(1)",
+      "data:text/html,<script>1</script>",
+      "http://github.com/o/r",
+      "https://evil.com/o/r",
+      "https://github.com.evil.com/x",
+      "https://evilgithub.com/x",
+      "https://github.com@evil.com/x",
+      "https://user:pw@github.com/o/r",
+      "https://token@github.com/o/r",
+      "https://github.com:8443/o/r",
+      "//github.com/o/r",
+      "github.com/o/r",
+      " javascript:alert(1)",
+    ]) {
+      expect(safeGithubUrl(bad as string | undefined), String(bad)).toBeNull();
+    }
+  });
+});
+
+describe("exitPresentation", () => {
+  it("uses words and an icon", () => {
+    expect(exitPresentation({ command: "x", exitCode: 0, timedOut: false })).toMatchObject({ label: "exit 0", ok: true, icon: "✓" });
+    expect(exitPresentation({ command: "x", exitCode: 1, timedOut: false })).toMatchObject({ label: "exit 1", ok: false, icon: "✕" });
+    expect(exitPresentation({ command: "x", exitCode: 0, timedOut: true })).toMatchObject({ label: "timed out", ok: false });
+  });
+});
+
+describe("qaTone", () => {
+  const ok = { command: "npm test", exitCode: 0, timedOut: false };
+  it("follows the evidence in sandbox mode", () => {
+    expect(qaTone({ mode: "sandbox" }, { headline: "Tests pass", detail: "", commands: [ok] })).toBe("good");
+    expect(qaTone({ mode: "sandbox" }, { headline: "Tests pass", detail: "", commands: [ok, { ...ok, exitCode: 2 }] })).toBe("bad");
+    expect(qaTone({ mode: "sandbox" }, { headline: "x", detail: "", commands: [{ ...ok, timedOut: true }] })).toBe("bad");
+    expect(qaTone({ mode: "sandbox" }, { headline: "No tests were run: none found", detail: "", commands: [ok] })).toBe("warn");
+    expect(qaTone({ mode: "sandbox" }, { headline: "Tests pass", detail: "" })).toBe("warn");
+  });
+  it("is unchanged for text and seeded runs", () => {
+    expect(qaTone({ mode: "text" }, { headline: "Desk check", detail: "" })).toBe("good");
+    expect(qaTone({}, { headline: "x", detail: "" })).toBe("good");
+  });
+});
+
+describe("runOutcome", () => {
+  it("links a pushed sandbox branch only when the URL is safe", () => {
+    expect(runOutcome({ mode: "sandbox", branchPushed: true }, { branchUrl: "https://github.com/o/r/tree/b" })).toEqual({ kind: "pushed", url: "https://github.com/o/r/tree/b" });
+    expect(runOutcome({ mode: "sandbox", branchPushed: true }, { branchUrl: "javascript:alert(1)" })).toEqual({ kind: "pushed-unsafe", text: "javascript:alert(1)" });
+    expect(runOutcome({ mode: "sandbox", branchPushed: true }, { branchUrl: "https://github.com.evil.com/x" }).kind).toBe("pushed-unsafe");
+  });
+  it("gives the notice as the reason when a sandbox run was not pushed", () => {
+    expect(runOutcome({ mode: "sandbox", branchPushed: false, notice: "Not pushed: no repository token is set for this project." }, {})).toEqual({
+      kind: "not-pushed",
+      reason: "Not pushed: no repository token is set for this project.",
+    });
+  });
+  it("keeps text mode and seeded runs as they were", () => {
+    expect(runOutcome({ mode: "text", branchPushed: false }, { branchUrl: "https://github.com/o/r" }).kind).toBe("proposal");
+    expect(runOutcome({ branchPushed: false }, {}).kind).toBe("proposal");
+    expect(runOutcome({}, {}).kind).toBe("legacy");
+  });
+});
+
+describe("workingCopy", () => {
+  it("reads well for each phase", () => {
+    expect(workingCopy("Dev", "Preparing sandbox").title).toBe("Preparing the sandbox");
+    expect(workingCopy("Dev", "Installing dependencies").title).toBe("Installing dependencies");
+    expect(workingCopy("Dev", "Dev working").title).toBe("Dev is working");
+    expect(workingCopy("QA", "QA running tests").title).toBe("QA is running the tests");
+    expect(workingCopy("Review", "Reviewing").title).toBe("Review is reading the change");
+    expect(workingCopy("Review", "Publishing branch").title).toBe("Publishing the branch");
+    expect(workingCopy("Architect").title).toBe("The architect is writing the plan");
+    expect(workingCopy("Odd").title).toBe("Odd is working");
+  });
+});
+
+describe("patchUrl", () => {
+  it("builds the link from the API base", () => {
+    expect(patchUrl("https://api.example.com/", "run-1")).toBe("https://api.example.com/api/runs/run-1/patch");
+    expect(patchUrl(undefined, "a/b")).toBe("http://localhost:4000/api/runs/a%2Fb/patch");
+  });
+});
