@@ -26,6 +26,11 @@ export class ModelRegistry {
     }
   }
 
+  /** For the pickers: keep only the options that can actually run. */
+  connectedOnly<T extends { id: string }>(models: T[]): T[] {
+    return models.filter((m) => isConnectedModel(m.id));
+  }
+
   /** 400 for an unconnected option, 503 when the API key is missing. */
   languageModel(optionId: string): LanguageModel {
     this.assertConnected(optionId);

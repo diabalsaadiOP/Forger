@@ -28,6 +28,11 @@ describe('ModelRegistry', () => {
     expect(() => registry(undefined).languageModel(DEFAULT_MODEL_ID)).toThrow(/GOOGLE_GENERATIVE_AI_API_KEY/);
   });
 
+  it('connectedOnly keeps just the models that can run, in order', () => {
+    const all = [{ id: 'claude-opus' }, { id: 'gemini-3-flash-preview' }, { id: 'gpt' }, { id: 'gemini-3.5-flash-lite' }];
+    expect(registry('k').connectedOnly(all)).toEqual([{ id: 'gemini-3-flash-preview' }, { id: 'gemini-3.5-flash-lite' }]);
+  });
+
   it('call options retry and abort on either the timeout or the caller', () => {
     const caller = new AbortController();
     const { maxRetries, abortSignal } = aiCallOptions(caller.signal);
