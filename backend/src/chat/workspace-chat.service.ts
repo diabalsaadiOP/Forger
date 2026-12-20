@@ -39,9 +39,12 @@ export class WorkspaceChatService {
     @Optional() @Inject(USAGE_RECORDER) private readonly usage?: UsageRecorder,
   ) {}
 
-  async thread(): Promise<WorkspaceChatThread> {
+  async thread(conversationId?: string): Promise<WorkspaceChatThread> {
     const teamId = this.currentTeam.teamId;
-    const [projects, [conversation]] = await Promise.all([this.lookup.list(teamId), this.chat.latestConversation(teamId, null)]);
+    const [projects, conversation] = await Promise.all([
+      this.lookup.list(teamId),
+      conversationId ? this.chat.conversationOf(teamId, null, conversationId) : this.chat.latestConversation(teamId, null).then((rows) => rows[0]),
+    ]);
     const connected = Object.entries(CONNECTED_MODELS).map(([id, label]) => ({ id, label }));
     return {
       title: conversation?.title ?? 'New chat',
@@ -53,6 +56,10 @@ export class WorkspaceChatService {
     };
   }
 
+  threads() {
+    return this.chat.threadsOf(this.currentTeam.teamId, null);
+  }
+
   /** Everything that can fail with 404, 400 or 503, so it happens before the stream starts. */
   async prepare(body: WorkspaceSend): Promise<PreparedWorkspaceSend> {
     const teamId = this.currentTeam.teamId;
@@ -62,6 +69,7 @@ export class WorkspaceChatService {
       if (!project) throw new NotFoundException(`Unknown project ${body.projectId}`);
       scope = { id: project.id, name: project.name };
     }
+    if (body.conversationId) await this.chat.conversationOf(teamId, null, body.conversationId); // 404 before the stream opens
     this.models.assertConnected(body.modelId); // 400
     this.models.languageModel(body.modelId); // 503 without a key
     const label = CONNECTED_MODELS[body.modelId as keyof typeof CONNECTED_MODELS].split(' · ')[0];
@@ -74,6 +82,7 @@ export class WorkspaceChatService {
       teamId,
       projectId: null,
       newConversation: body.newConversation ?? false,
+      ...(body.conversationId ? { conversationId: body.conversationId } : {}),
       text: body.text,
       speaker,
       signal,

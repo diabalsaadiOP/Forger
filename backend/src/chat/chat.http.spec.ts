@@ -214,6 +214,28 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
     expect(again.messages[3].speaker).toBe('Dev · Gemini 3.5 Flash-Lite');
   });
 
+  it('project chat history: a new conversation keeps the old one listed, openable and continuable; foreign ids are 404', async () => {
+    const send = (extra: object) => sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'architect', modelId: SONNET, text: 'q', ...extra })).expect(200);
+    await send({ text: 'history one', newConversation: true });
+    await send({ text: 'history two', newConversation: true });
+    const threads = (await request(app.getHttpServer()).get('/api/projects/client-portal/chat/threads').expect(200)).body;
+    // earlier tests in this file leave conversations too: look at the two newest
+    expect(threads.slice(0, 2).map((x: { title: string; messageCount: number; projectId: string }) => [x.title, x.messageCount, x.projectId])).toEqual([['history two', 2, 'client-portal'], ['history one', 2, 'client-portal']]);
+
+    const old = (await request(app.getHttpServer()).get(`/api/projects/client-portal/chat/threads/${threads[1].id}`).expect(200)).body;
+    expect(old.title).toBe('history one');
+    expect(old.messages).toHaveLength(2);
+    expect(old.project.id).toBe('client-portal'); // the same ChatThread shape as GET /chat
+
+    await send({ text: 'back to one', conversationId: threads[1].id });
+    expect((await request(app.getHttpServer()).get(`/api/projects/client-portal/chat/threads/${threads[1].id}`)).body.messages).toHaveLength(4);
+    expect((await request(app.getHttpServer()).get('/api/projects/client-portal/chat/threads')).body).toHaveLength(threads.length); // continuing made no new conversation
+
+    await request(app.getHttpServer()).get('/api/projects/client-portal/chat/threads/nope').expect(404);
+    await request(app.getHttpServer()).get('/api/projects/nope/chat/threads').expect(404);
+    await sse(request(app.getHttpServer()).post('/api/projects/client-portal/chat').send({ role: 'architect', modelId: SONNET, text: 'x', conversationId: 'nope' })).expect(404);
+  });
+
   it('a client that disconnects mid-stream leaves the user message, no assistant message, and stops the generator', async () => {
     await t.db.delete(messages);
     await t.db.delete(conversations);

@@ -6,6 +6,10 @@ export const sendMessageSchema = z.object({
   role: roleSchema,
   modelId: z.string().min(1).max(100),
   text: z.string().trim().min(1, 'Message is empty').max(4000, 'Message is longer than 4000 characters'),
+  /** Continue this earlier conversation (from the thread list) instead of the latest one. */
+  conversationId: z.string().min(1).max(100).optional(),
+  /** Start a new conversation instead of continuing the latest one. */
+  newConversation: z.boolean().optional(),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 
@@ -20,5 +24,6 @@ export const workspaceSendSchema = z.object({
   text: z.string().trim().min(1, 'Message is empty').max(4000, 'Message is longer than 4000 characters'),
   projectId: z.string().min(1).max(200).optional(),
   newConversation: z.boolean().optional(),
+  conversationId: z.string().min(1).max(100).optional(),
 });
 export type WorkspaceSend = z.infer<typeof workspaceSendSchema>;

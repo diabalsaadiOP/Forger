@@ -28,6 +28,19 @@ export class ChatController {
     return this.chat.thread(id);
   }
 
+  /** Earlier conversations of this project, newest first (`ThreadSummary[]`). */
+  @Get('chat/threads')
+  async threads(@Param('id', projectId) id: string) {
+    await this.chat.thread(id); // 404 for an unknown project
+    return this.chat.threadsOf(this.chat.teamId, id);
+  }
+
+  /** One earlier conversation, in the same shape as `GET /projects/:id/chat`. */
+  @Get('chat/threads/:conversationId')
+  threadById(@Param('id', projectId) id: string, @Param('conversationId', projectId) conversationId: string) {
+    return this.chat.thread(id, conversationId);
+  }
+
   /** Streams `tool_call`, `token` and `done` events (text/event-stream). 404 and 400 are plain JSON before the stream opens. */
   @Post('chat')
   async send(@Param('id', projectId) id: string, @Body({ schema: sendMessageSchema }) body: SendMessage, @Res() res: Response) {

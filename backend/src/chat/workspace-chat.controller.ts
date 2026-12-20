@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Logger, Post, Res, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { Body, Controller, Get, Logger, Param, Post, Res, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { z } from 'zod';
 import { workspaceSendSchema, type WorkspaceSend } from './chat.schemas.js';
 import { pipeEvents } from './sse.js';
 import { WorkspaceChatService } from './workspace-chat.service.js';
@@ -18,6 +19,18 @@ export class WorkspaceChatController {
   @ApiOkResponse({ description: 'The latest workspace conversation of the team, or an empty "New chat"' })
   thread() {
     return this.workspace.thread();
+  }
+
+  /** Earlier workspace conversations, newest first (`ThreadSummary[]`). */
+  @Get('threads')
+  threads() {
+    return this.workspace.threads();
+  }
+
+  /** One earlier conversation, in the same shape as `GET /chat`. 404 for an unknown id or another team's. */
+  @Get('threads/:conversationId')
+  threadById(@Param('conversationId', { schema: z.string().min(1).max(100) }) conversationId: string) {
+    return this.workspace.thread(conversationId);
   }
 
   /** Same stream as the project chat; `done` carries structured `sources`. 404, 400 and 503 are plain JSON before the stream opens. */

@@ -275,6 +275,41 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
     expect(thread.messages).toHaveLength(2);
   });
 
+  it('past conversations are listed newest first, can be opened by id, and can be continued', async () => {
+    queue = [answer('one')];
+    await post({ modelId: FLASH, text: 'first chat' }).expect(200);
+    queue = [answer('two')];
+    await post({ modelId: FLASH, text: 'second chat', newConversation: true }).expect(200);
+    const threads = (await http().get('/api/chat/threads').expect(200)).body;
+    expect(threads.map((x: { title: string; messageCount: number; projectId: unknown }) => [x.title, x.messageCount, x.projectId])).toEqual([['second chat', 2, null], ['first chat', 2, null]]);
+    expect(threads[0]).toMatchObject({ id: expect.any(String), updatedAt: expect.any(String) });
+
+    const old = (await http().get(`/api/chat/threads/${threads[1].id}`).expect(200)).body;
+    expect(old.title).toBe('first chat');
+    expect(old.messages.map((m: { text: string }) => m.text)).toEqual(['first chat', 'one']);
+    expect((await http().get('/api/chat').expect(200)).body.title).toBe('second chat'); // GET /chat is still the latest
+
+    queue = [answer('back again')];
+    await post({ modelId: FLASH, text: 'continuing the old one', conversationId: threads[1].id }).expect(200);
+    const after = (await http().get(`/api/chat/threads/${threads[1].id}`).expect(200)).body;
+    expect(after.messages.map((m: { text: string }) => m.text)).toEqual(['first chat', 'one', 'continuing the old one', 'back again']);
+    expect(await t.db.select().from(conversations)).toHaveLength(2); // no third conversation
+    expect((await http().get('/api/chat/threads').expect(200)).body[0].id).toBe(threads[1].id); // the continued one is now the newest
+  });
+
+  it('an unknown conversation, another team\'s and a project chat are 404 and nothing is stored', async () => {
+    await t.db.insert(conversations).values([
+      { id: 'theirs', teamId: 'other-team', projectId: null, title: 'not mine' },
+      { id: 'pc2', teamId: g.teamId, projectId: 'portal', title: 'project chat' },
+    ]);
+    for (const id of ['nope', 'theirs', 'pc2']) {
+      await http().get(`/api/chat/threads/${id}`).expect(404);
+      await post({ modelId: FLASH, text: 'x', conversationId: id }).expect(404);
+    }
+    expect(await t.db.select().from(messages)).toHaveLength(0);
+    expect((await http().get('/api/chat/threads').expect(200)).body).toEqual([]); // the list is only this team's workspace conversations
+  });
+
   it('a client that disconnects mid-stream keeps the user message and writes no assistant message', async () => {
     queue = [slowAnswer(60)];
     await app.listen(0);

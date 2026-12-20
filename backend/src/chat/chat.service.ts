@@ -37,6 +37,9 @@ export type ChatStreamEvent =
   | { event: 'token'; data: { text: string } }
   | { event: 'done'; data: ChatMessage };
 
+/** One row of a chat history list. */
+export type ThreadSummary = { id: string; title: string; updatedAt: string; messageCount: number; projectId: string | null };
+
 export type PreparedSend = { teamId: string; projectId: string; body: SendMessage; speaker: string; project: ReplyProject };
 
 const stripPrefix = (label: string) => label.replace(/^\d · /, '');
@@ -64,7 +67,11 @@ export class ChatService {
     private readonly models: ModelRegistry,
   ) {}
 
-  async thread(projectId: string): Promise<ChatThread> {
+  get teamId() {
+    return this.currentTeam.teamId;
+  }
+
+  async thread(projectId: string, conversationId?: string): Promise<ChatThread> {
     const teamId = this.currentTeam.teamId;
     const project = await this.projects.get(teamId, projectId);
     if (!project) throw new NotFoundException(`Unknown project ${projectId}`);
@@ -72,7 +79,7 @@ export class ChatService {
       this.settings.roleSetups(teamId, projectId),
       this.settings.models(teamId, projectId),
     ]);
-    const [conversation] = await this.latestConversation(teamId, projectId);
+    const conversation = conversationId ? await this.conversationOf(teamId, projectId, conversationId) : (await this.latestConversation(teamId, projectId))[0];
     const rows = conversation
       ? await this.db
           .select()
@@ -109,6 +116,7 @@ export class ChatService {
     if (!role) throw new BadRequestException(`Unknown role ${body.role} for this project`);
     const model = models.find((m) => m.id === body.modelId);
     if (!model) throw new BadRequestException(`Unknown model ${body.modelId} for this project`);
+    if (body.conversationId) await this.conversationOf(teamId, projectId, body.conversationId); // 404 before the stream opens
     // 400 for a model that is not connected, 503 when the key is missing: both before the stream opens.
     this.models.assertConnected(body.modelId);
     this.models.languageModel(body.modelId);
@@ -134,7 +142,8 @@ export class ChatService {
     yield* this.stream({
       teamId,
       projectId,
-      newConversation: false,
+      newConversation: body.newConversation ?? false,
+      ...(body.conversationId ? { conversationId: body.conversationId } : {}),
       text: body.text,
       speaker,
       signal,
@@ -150,13 +159,15 @@ export class ChatService {
     teamId: string;
     projectId: string | null;
     newConversation: boolean;
+    /** Continue this conversation (already checked to belong to the team and scope by `prepare`). */
+    conversationId?: string;
     text: string;
     speaker: string;
     signal: AbortSignal;
     generate: (history: ReplyHistoryMessage[]) => AsyncIterable<ReplyEvent>;
   }): AsyncGenerator<ChatStreamEvent> {
     const { teamId, projectId, signal, speaker } = o;
-    const conversationId = await this.saveUserMessage(teamId, projectId, o.text, o.newConversation);
+    const conversationId = await this.saveUserMessage(teamId, projectId, o.text, o.newConversation, o.conversationId);
     const history = await this.recentMessages(teamId, conversationId);
     const toolCalls: ToolCall[] = [];
     let found: ChatSource[] = [];
@@ -213,6 +224,27 @@ export class ChatService {
     return rows.reverse().map((r) => ({ role: r.role as ReplyHistoryMessage['role'], text: r.text }));
   }
 
+  /** Earlier conversations of a project (or of the workspace when `projectId` is null), newest first. */
+  async threadsOf(teamId: string, projectId: string | null): Promise<ThreadSummary[]> {
+    const rows = await this.db
+      .select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt, projectId: conversations.projectId, count: sql<number>`(select count(*)::int from ${messages} where ${messages.conversationId} = ${conversations.id})` })
+      .from(conversations)
+      .where(and(eq(conversations.teamId, teamId), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)))
+      .orderBy(desc(conversations.updatedAt))
+      .limit(100); // shortcut: the newest 100 conversations, add paging when a project has more
+    return rows.map((r) => ({ id: r.id, title: r.title, updatedAt: r.updatedAt.toISOString(), messageCount: r.count, projectId: r.projectId }));
+  }
+
+  /** One conversation of this team and scope, or 404: never another team's or another project's. */
+  async conversationOf(teamId: string, projectId: string | null, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.teamId, teamId), eq(conversations.id, id), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)));
+    if (!row) throw new NotFoundException('Conversation not found.');
+    return row;
+  }
+
   /** The latest conversation of a project, or of the workspace when `projectId` is null. */
   latestConversation(teamId: string, projectId: string | null) {
     return this.db
@@ -232,11 +264,13 @@ export class ChatService {
   }
 
   // shortcut: two simultaneous first messages in a project can create two conversations, and two simultaneous sends in one conversation can collide on the unique position (the loser gets a 500); add a lock or retry when a project has several active users.
-  private async saveUserMessage(teamId: string, projectId: string | null, text: string, newConversation: boolean): Promise<string> {
+  private async saveUserMessage(teamId: string, projectId: string | null, text: string, newConversation: boolean, conversationId?: string): Promise<string> {
     return this.db.transaction(async (tx) => {
       const [existing] = newConversation
         ? []
-        : await tx
+        : conversationId
+          ? await tx.select().from(conversations).where(and(eq(conversations.teamId, teamId), eq(conversations.id, conversationId), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)))
+          : await tx
             .select()
             .from(conversations)
             .where(and(eq(conversations.teamId, teamId), projectId === null ? isNull(conversations.projectId) : eq(conversations.projectId, projectId)))
