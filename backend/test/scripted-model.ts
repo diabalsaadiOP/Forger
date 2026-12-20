@@ -1,7 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 
 // A scripted mock model: prepared JSON per role, no network. The role is read from the system prompt.
-export type Role = 'architect' | 'check' | 'dev' | 'qa' | 'review';
+export type Role = 'architect' | 'check' | 'dev' | 'qa' | 'review' | 'triage' | 'interview' | 'business' | 'authenticity' | 'design';
 export type Reply = object | { toolCall: { query: string } };
 export type Script = (role: Role, call: number, signal: AbortSignal | undefined) => Reply | Promise<Reply>;
 
@@ -38,8 +38,23 @@ export const check = {
   ],
 };
 
+// The Business, Authenticity and Design workflow
+export const triageSmall = { complexity: 'small', refresh: [], reason: 'A small change inside what the documents already describe.' };
+export const interviewAsk = { questions: [{ text: 'Who will use this day to day?', why: 'It decides the tone and the screens.' }, { text: 'Which languages must it support?', why: 'It decides the layout direction.' }] };
+export const businessDoc = { title: 'Business documentation', markdown: '# Business\n\n## 1 Product summary\nA hotel desk tool for receptionists.\n\n## 3 Features\n### F-01 Check-in\nF-01-R1 The receptionist can check a guest in.\n' };
+export const designDoc = { title: 'Design document', markdown: '# Design\n\n## 1 Screen list\n- Check-in screen (F-01)\n\n## 3 Style guide\nCalm, paper-like. Primary #1F6FEB.\n' };
+/** An authenticity draft: every dimension scored `score`, with `evidence` (none = assumptions). */
+export const authenticityDraft = (score = 2, evidence: string | undefined = 'brief.md', over: object = {}) => ({
+  dimensions: Array.from({ length: 16 }, (_, i) => ({ id: i + 1, summary: `Dimension ${i + 1} is specific`, always: [`ALWAYS ${i + 1}`], never: [`NEVER ${i + 1}`], score, ...(evidence ? { evidence } : {}) })),
+  genericTest: [{ dimension: 1, generic: 'A generic hotel app', resolved: true, note: 'Names the receptionist role' }],
+  designBrief: 'Calm, paper-like, signature: the room-key motif.',
+  followUps: [],
+  ...over,
+});
+
 /** Happy path for every role; override single roles by spreading. */
-export const happy: Script = (role) => ({ architect: plan, check, dev: patch, qa: qaPass, review: reviewOk })[role];
+export const happy: Script = (role) =>
+  ({ architect: plan, check, dev: patch, qa: qaPass, review: reviewOk, triage: triageSmall, interview: interviewAsk, business: businessDoc, authenticity: authenticityDraft(), design: designDoc })[role];
 
 function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
   const system = prompt
@@ -47,18 +62,20 @@ function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
     .map((m) => String(m.content))
     .join('\n');
   if (system.includes('You check a plan against a persona')) return 'check';
-  for (const role of ['architect', 'dev', 'qa', 'review'] as const) {
-    if (system.includes(`Role: ${{ architect: 'Architect', dev: 'Dev', qa: 'QA', review: 'Review' }[role]}.`)) return role;
+  const names = { architect: 'Architect', dev: 'Dev', qa: 'QA', review: 'Review', triage: 'Triage', interview: 'Interview', business: 'Business', authenticity: 'Authenticity', design: 'Design' } as const;
+  for (const role of Object.keys(names) as (keyof typeof names)[]) {
+    if (system.includes(`Role: ${names[role]}.`)) return role;
   }
   throw new Error('unknown role in mock prompt');
 }
 
 /** `calls` counts model calls per role. Call `script` to throw (a model error) or wait on the abort signal. */
 export function scriptedModel(getScript: () => Script) {
-  const calls: Record<Role, number> = { architect: 0, check: 0, dev: 0, qa: 0, review: 0 };
+  const zero = (): Record<Role, number> => ({ architect: 0, check: 0, dev: 0, qa: 0, review: 0, triage: 0, interview: 0, business: 0, authenticity: 0, design: 0 });
+  const calls = zero();
   const prompts: string[] = [];
   /** The tool names each role was offered on each call, to prove who can use what. */
-  const toolsOffered: Record<Role, Set<string>> = { architect: new Set(), check: new Set(), dev: new Set(), qa: new Set(), review: new Set() };
+  const toolsOffered = Object.fromEntries(Object.keys(zero()).map((k) => [k, new Set<string>()])) as Record<Role, Set<string>>;
   const model = new MockLanguageModelV4({
     doGenerate: async (options) => {
       const role = roleOf(options.prompt);

@@ -13,11 +13,13 @@ import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as foundationSchema from '../src/foundation/foundation.schema.js';
 import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { happy, scriptedModel, type Role, type Script } from './scripted-model.js';
+import { seedFoundation } from './foundation-fixtures.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
 import { FakeSandboxService } from './fake-sandbox.js';
 
@@ -81,7 +83,7 @@ describe('Projects and runs (e2e)', () => {
   };
 
   beforeAll(async () => {
-    t = await createTestDatabase('projects', { ...projectsSchema, ...runsSchema, ...usageSchema });
+    t = await createTestDatabase('projects', { ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema });
     g = createTestGraph('projects');
     // A real pool (several connections, search_path pinned to the test schema) so concurrent starts really race.
     // The Neon pooler rejects the `options` startup parameter, so use the direct (unpooled) endpoint for several real connections.
@@ -112,6 +114,7 @@ describe('Projects and runs (e2e)', () => {
     app.setGlobalPrefix('api');
     await app.init();
     await seed(db, g.teamId); // after init: the seeded `running` runs have no worker and must not be touched by recovery
+    await seedFoundation(db, g.teamId, ['client-portal', 'billing', 'forger']);
   }, 60_000);
 
   afterAll(async () => {

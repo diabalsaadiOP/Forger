@@ -77,7 +77,7 @@ export interface SettingsReader {
 
 /** Records the tokens a model call used. Provided by the Usage service; best effort: it never throws. */
 export const USAGE_RECORDER = Symbol('USAGE_RECORDER');
-export type UsageSource = RunRole | 'chat';
+export type UsageSource = RunRole | 'foundation' | 'chat';
 export interface UsageEntry {
   teamId: string;
   projectId: string | null;
@@ -90,4 +90,39 @@ export interface UsageEntry {
 }
 export interface UsageRecorder {
   record(entry: UsageEntry): Promise<void>;
+}
+
+/** The project's knowledge documents: uploads plus the three foundation documents (business, authenticity, design). Provided by the Foundation service. */
+export const PROJECT_DOCS = Symbol('PROJECT_DOCS');
+export type FoundationKind = 'business' | 'authenticity' | 'design';
+export type DocKind = 'upload' | FoundationKind;
+export interface ProjectDocRecord {
+  id: number;
+  kind: DocKind;
+  title: string;
+  /** Untrusted text: it comes from uploads and models. Always pass it to a model inside a delimited data block. */
+  content: string;
+  /** Foundation documents are 'approved' once the founder approved them; uploads are 'none'. */
+  status: 'approved' | 'none';
+  version: number;
+  updatedAt: Date;
+}
+export interface ProjectDocs {
+  /** Every document of the project, oldest first, with content. */
+  list(teamId: string, projectId: string): Promise<ProjectDocRecord[]>;
+  /** Stores an approved foundation document: replaces the project's one document of that kind and bumps its version. */
+  saveFoundation(teamId: string, projectId: string, kind: FoundationKind, title: string, content: string): Promise<ProjectDocRecord>;
+}
+
+/** Writes a persona (a project's own voice and rules). Provided by the Settings service. */
+export const PERSONA_WRITER = Symbol('PERSONA_WRITER');
+export interface PersonaWriter {
+  /** Creates or replaces the project-scoped persona with this id. */
+  upsertProjectPersona(teamId: string, projectId: string, persona: { id: string; name: string; summary: string }): Promise<void>;
+}
+
+/** Changes which persona a project defaults to ('' = none). Provided by the Projects service. */
+export const PROJECT_PERSONA = Symbol('PROJECT_PERSONA');
+export interface ProjectPersonaSetter {
+  setPersona(teamId: string, projectId: string, personaId: string): Promise<void>;
 }

@@ -22,11 +22,13 @@ import { projects } from '../projects/projects.schema.js';
 import * as projectsSchema from '../projects/projects.schema.js';
 import { seed } from '../projects/seed.js';
 import * as runsSchema from '../runs/runs.schema.js';
+import * as foundationSchema from '../foundation/foundation.schema.js';
 import * as usageSchema from '../usage/usage.schema.js';
 import { CliContainerRuntime } from '../sandbox/cli-container-runtime.js';
 import { HostGit } from '../sandbox/host-git.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { CurrentTeam } from '../session/current-team.js';
+import { seedFoundation } from '../../test/foundation-fixtures.js';
 import { createTestDatabase, type TestDatabase } from '../../test/db-test-utils.js';
 import { devSummary, qaVerdict, sandboxHappy, sandboxModel, type SbScript } from '../../test/sandbox-model.js';
 import { PipelineService } from './pipeline.service.js';
@@ -103,7 +105,7 @@ describe.skipIf(!process.env.RUN_SANDBOX_TESTS)('whole build phase on a real con
     git(seedDir, 'commit', '-q', '-m', 'init');
     git(seedDir, 'push', '-q', 'origin', 'HEAD:main');
 
-    t = await createTestDatabase('pipectr', { ...projectsSchema, ...runsSchema, ...usageSchema });
+    t = await createTestDatabase('pipectr', { ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema });
     pool = new Pool({ connectionString: (process.env.DATABASE_URL ?? '').replace('-pooler', ''), max: 6, options: `-c search_path=${t.schemaName}` });
     db = drizzle({ client: pool });
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -128,6 +130,7 @@ describe.skipIf(!process.env.RUN_SANDBOX_TESTS)('whole build phase on a real con
     pipeline = app.get(PipelineService);
     expect(app.get(SandboxService)).toBeInstanceOf(SandboxService);
     await seed(db, TEAM);
+    await seedFoundation(db, TEAM, ['client-portal']);
     await db.update(projects).set({ repoUrl: bare }).where(eq(projects.id, 'client-portal'));
   }, 300_000);
 

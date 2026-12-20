@@ -8,6 +8,7 @@ import { Neo4jService } from '../graph/neo4j.service.js';
 import { PipelineService } from '../pipeline/pipeline.service.js';
 import { runs } from '../runs/runs.schema.js';
 import { settingsItems } from '../settings/settings.schema.js';
+import { projectDocs } from '../foundation/foundation.schema.js';
 import { tokenUsage } from '../usage/usage.schema.js';
 import { projects } from './projects.schema.js';
 import { RESERVED_SLUG, slugify, type CreateProject } from './projects.schemas.js';
@@ -41,8 +42,9 @@ export class ProjectLifecycleService {
     const id = slugify(input.name);
     if (id === RESERVED_SLUG) throw new BadRequestException(`"${RESERVED_SLUG}" is reserved. Choose another project name.`);
     const personas = await this.teamPersonas(teamId);
-    const personaId = input.personaId ?? personas[0]?.id;
-    if (!personaId || !personas.some((p) => p.id === personaId)) throw new BadRequestException('Choose one of the team personas.');
+    // no default persona: a project without one gets its own when its Authenticity document is approved ('' = none yet)
+    const personaId = input.personaId ?? '';
+    if (personaId && !personas.some((p) => p.id === personaId)) throw new BadRequestException('Choose one of the team personas, or none.');
     // the primary key (team, id) decides a race between two creates of the same slug
     const inserted = await this.db
       .insert(projects)
@@ -63,6 +65,7 @@ export class ProjectLifecycleService {
       // messages go with their conversation (foreign key, on delete cascade)
       await tx.delete(conversations).where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, id)));
       await tx.delete(runs).where(and(eq(runs.teamId, teamId), eq(runs.projectId, id))); // run_counters stays: run ids stay unique
+      await tx.delete(projectDocs).where(and(eq(projectDocs.teamId, teamId), eq(projectDocs.projectId, id)));
       await tx.delete(tokenUsage).where(and(eq(tokenUsage.teamId, teamId), eq(tokenUsage.projectId, id)));
       await tx.delete(settingsItems).where(and(eq(settingsItems.teamId, teamId), eq(settingsItems.projectId, id)));
       await tx.delete(projects).where(and(eq(projects.teamId, teamId), eq(projects.id, id))); // holds the encrypted repo token

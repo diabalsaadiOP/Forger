@@ -4,10 +4,12 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
+import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, type FoundationKind, type ProjectDocs, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
-import type { RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
+import type { FoundationState, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
+import { runBusiness, runDesign, runInterview, runAuthenticity, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
+import { INTERVIEW_LABEL, KIND_LABEL, MAX_INTERVIEW_ROUNDS, chooseKinds, foundationStages, foundationText, markStage, nextStep, stageText } from './foundation-flow.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
 import { graphSearchTool, runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
 import { HostGit } from '../sandbox/host-git.js';
@@ -60,17 +62,20 @@ const githubBranchUrl = (repoUrl: string, branch: string): string | undefined =>
   const m = /^(?:https:\/\/)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repoUrl);
   return m ? `https://github.com/${m[1]}/${m[2]}/tree/${branch}` : undefined;
 };
+const FOUNDATION_WORD = { pass: 'Pass', drift: 'Drift', profile_change: 'Profile change needed' } as const;
+/** Review's check against the approved business, authenticity and design documents, as one note. */
+const foundationNotes = (r: { foundationCheck?: { verdict: keyof typeof FOUNDATION_WORD; note: string } | undefined }): string[] => (r.foundationCheck ? [`Foundation: ${FOUNDATION_WORD[r.foundationCheck.verdict]}. ${r.foundationCheck.note}`] : []);
 /** A model must not claim a push: only the pipeline pushes, after review. */
 const noPushClaim = (text: string) => (/\bpush(ed|ing)?\b/i.test(text) ? 'See the diff.' : text);
 
 type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token: string | null; repoUrl: string };
 
-const failureNotice = (role: RunRole) => `The ${STAGE_OF[role]} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
+const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
-const unavailableNotice = (role: RunRole, e: ProviderUnavailableError) =>
+const unavailableNotice = (label: string, e: ProviderUnavailableError) =>
   e.kind === 'quota'
-    ? `The ${STAGE_OF[role]} agent could not run: the Gemini quota for this key is used up or not available for this model. Check the plan and billing in Google AI Studio, then try again.`
-    : `Gemini stayed overloaded for about ${Math.max(1, Math.round(e.waitedMs / 60_000))} min, so the ${STAGE_OF[role]} agent was stopped. Try again in a few minutes.`;
+    ? `The ${label} agent could not run: the Gemini quota for this key is used up or not available for this model. Check the plan and billing in Google AI Studio, then try again.`
+    : `Gemini stayed overloaded for about ${Math.max(1, Math.round(e.waitedMs / 60_000))} min, so the ${label} agent was stopped. Try again in a few minutes.`;
 
 /**
  * Runs the agents for a run in the background. Every status change is a compare-and-set on `status = 'running'`,
@@ -95,6 +100,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     private readonly git: HostGit,
     @Inject(REPO_CREDENTIALS) private readonly credentials: RepoCredentials,
     @Inject(USAGE_RECORDER) private readonly usage: UsageRecorder,
+    @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
@@ -225,7 +231,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   private async context(row: RunRow, role: RunRole, signal: AbortSignal) {
     const [personas, setups] = await Promise.all([this.settings.personas(row.teamId, row.projectId), this.settings.roleSetups(row.teamId, row.projectId)]);
     const art = row.artifacts;
-    const persona = personas.find((p) => p.id === art?.personaId) ?? personas.find((p) => p.name === row.personaName);
+    // a run started with no persona follows the project's persona as it is now (the first run creates it from the Authenticity document)
+    const projectPersonaId = art?.personaId ? undefined : (await this.projects.findById(row.teamId, row.projectId))?.personaId;
+    const persona = personas.find((p) => p.id === art?.personaId) ?? personas.find((p) => p.name === row.personaName) ?? personas.find((p) => p.id === projectPersonaId);
     const setup: RoleSetup | undefined = setups.find((s) => s.role === role);
     const modelId = row.models?.[role] ?? setup?.defaultModelId ?? DEFAULT_MODEL_ID;
     const ctx: AgentCtx = {
@@ -234,20 +242,147 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: role, model: modelId, ...u }),
     };
     const label = (setup?.models.find((m) => m.id === modelId)?.label ?? modelId).split(' · ')[0]!;
+    // the approved business, authenticity and design documents go to every agent as one delimited block
+    const foundation = foundationText((await this.docs.list(row.teamId, row.projectId).catch(() => [])).filter((d) => d.kind !== 'upload'));
     return {
       persona,
       pinnedSkills: setup?.pinnedSkills ?? [],
       ctx,
       modelLabel: label,
+      foundation,
     };
+  }
+
+  /**
+   * The Business, Authenticity and Design workflow that runs before the Architect (see foundation-flow.ts). Resumable: each call does the
+   * next piece of work from the run's stored state, then either finishes (returns the row: the Architect goes on) or parks the run at a
+   * founder gate (returns null: answers to the interview, or a document to approve). The founder's action (runs/foundation-state.ts)
+   * clears the gate and launches the planner again, which lands here.
+   * shortcut: every agent here opens its own short read-only clone of the repository; share one session per phase if clone time matters.
+   */
+  private async foundationPhase(start: RunRow, signal: AbortSignal): Promise<RunRow | null> {
+    let row = start;
+    const art0 = row.artifacts;
+    if (!art0 || (!art0.foundation && art0.plan)) return row; // a seeded run, or one from before this workflow existed
+    const modelId = row.models?.architect ?? DEFAULT_MODEL_ID;
+    const ctx: AgentCtx = {
+      model: this.models.languageModel(modelId),
+      signal,
+      onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: 'foundation', model: modelId, ...u }),
+    };
+    const projectName = await this.projectName(row);
+    let label: string = KIND_LABEL.business;
+    try {
+      const started = Date.now();
+      const all = await this.docs.list(row.teamId, row.projectId);
+      const uploads = all.filter((d) => d.kind === 'upload').map((d) => ({ title: d.title, content: d.content }));
+      const approvedDocs = (): FoundationInput['approved'] => Object.fromEntries(all.filter((d) => d.kind !== 'upload').map((d) => [d.kind, d.content]));
+      let state: FoundationState | undefined = art0.foundation;
+      let workMs = art0.workMs;
+      const save = async (next: FoundationState, set: Partial<typeof runs.$inferInsert>) => {
+        state = next;
+        row = await this.step(row, signal, { ...set, artifacts: { ...(row.artifacts ?? art0), foundation: next, workMs } });
+        await this.graph.syncRun(row.teamId, row);
+      };
+
+      if (!state) {
+        const have = new Set(all.filter((d) => d.kind !== 'upload').map((d) => d.kind as FoundationKind));
+        const firstRun = have.size === 0;
+        let triage: Triage | null = null;
+        if (!firstRun) {
+          label = 'Triage';
+          try {
+            const heads = all.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind as FoundationKind, head: d.content.slice(0, 1500) }));
+            triage = await this.withRetry(row, signal, () => runTriage(ctx, { projectName, request: row.request, docs: heads }));
+          } catch (error) {
+            if (signal.aborted) throw error;
+            this.logger.warn(`Foundation triage failed for ${row.id}, no foundation changes: ${error instanceof Error ? error.message : String(error)}`); // a failed triage never blocks a run
+          }
+        }
+        const { kinds, interview } = chooseKinds(have, triage);
+        const reason = firstRun
+          ? 'First run of this project: the interview, business, authenticity and design are written and approved first.'
+          : kinds.length
+            ? `${triage ? `${triage.complexity} change: ${triage.reason}` : 'Some documents are missing.'} Refreshing: ${kinds.map((k) => KIND_LABEL[k]).join(', ')}.`
+            : triage
+              ? `${triage.complexity} change: ${triage.reason} The approved documents still apply.`
+              : 'The approved documents still apply.';
+        const first = (interview ? 'interview' : (kinds[0] ?? 'done')) as FoundationState['step'];
+        const next: FoundationState = { kinds, interview, reason, step: first, rounds: 0, qa: [], approved: [] };
+        const stages = kinds.length || interview ? [...foundationStages(kinds, interview), ...row.stages.map((s) => (s.label === 'Architect' ? { label: s.label, state: 'pending' as const } : s))] : row.stages;
+        await save(next, { stages, stage: first === 'done' ? row.stage : stageText(first), notice: null });
+      }
+
+      while (state && state.step !== 'done') {
+        if (signal.aborted) throw new Stop();
+        const step = state.step;
+        label = step === 'interview' ? INTERVIEW_LABEL : KIND_LABEL[step];
+        const repo = await this.openPlanSandbox(row, signal);
+        try {
+          const input: FoundationInput = {
+            projectName,
+            request: row.request,
+            uploads,
+            approved: approvedDocs(),
+            qa: state.qa,
+            ...(state.draft && state.feedback ? { previous: state.draft.content, feedback: state.feedback } : {}),
+            ...(repo ? { repoTools: repo.tools as never } : {}),
+          };
+          const park = (next: FoundationState, gate: 'answers' | 'review') => {
+            workMs += Date.now() - started;
+            return save({ ...next, gate }, { status: 'waiting', stage: stageText(next.step, gate), stages: markStage(row.stages, label, { state: 'gate', note: { text: 'You', tone: 'warn' } }), notice: null });
+          };
+
+          if (step === 'interview') {
+            const questions = await this.withRetry(row, signal, () => runInterview(ctx, input));
+            const rounds = state.rounds + 1;
+            if (!questions.length) {
+              const after = nextStep(state.kinds, state.approved);
+              await save({ ...state, rounds, step: after }, { stage: after === 'done' ? 'Architect' : stageText(after), stages: markStage(markStage(row.stages, INTERVIEW_LABEL, { state: 'done', meta: 'nothing to ask' }), after === 'done' ? 'Architect' : KIND_LABEL[after], { state: 'current', meta: 'running' }) });
+              continue;
+            }
+            await park({ ...state, rounds, questions }, 'answers');
+            return null;
+          }
+
+          let draft: { title: string; content: string; gate?: import('../runs/runs.types.js').AuthGate };
+          if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
+          else if (step === 'design') draft = await this.withRetry(row, signal, () => runDesign(ctx, input));
+          else {
+            const auth = await this.withRetry(row, signal, () => runAuthenticity(ctx, input));
+            // the pass rules are computed in code; a draft that does not pass gets one round of follow-up questions about its weakest dimensions
+            if (!auth.gate.passed && state.rounds < MAX_INTERVIEW_ROUNDS && !state.feedback && auth.followUps.length) {
+              await park({ ...state, rounds: state.rounds + 1, questions: auth.followUps }, 'answers');
+              return null;
+            }
+            draft = auth;
+          }
+          const reviewed: FoundationState = { ...state, draft: { kind: step, ...draft } };
+          delete reviewed.feedback;
+          await park(reviewed, 'review');
+          return null;
+        } finally {
+          await repo?.close();
+        }
+      }
+      workMs += Date.now() - started;
+      if (state) row = await this.step(row, signal, { artifacts: { ...(row.artifacts ?? art0), foundation: state, workMs } });
+      return row;
+    } catch (error) {
+      await this.fail(row, 'architect', error, signal, label);
+      return null;
+    }
   }
 
   /** The architect phase: plan, persona check, then wait at the gate. */
   private async planPhase(teamId: string, runId: string, signal: AbortSignal, feedback?: string): Promise<void> {
     const started = Date.now();
     let row = await this.load(teamId, runId);
+    const ready = await this.foundationPhase(row, signal); // null: waiting for the founder, or failed
+    if (!ready) return;
+    row = ready;
     try {
-      const { persona, pinnedSkills, ctx, modelLabel } = await this.context(row, 'architect', signal);
+      const { persona, pinnedSkills, ctx, modelLabel, foundation } = await this.context(row, 'architect', signal);
       const projectName = await this.projectName(row);
       const art = row.artifacts;
       const previous = art?.plan ? planToText(art.plan) : row.plan ? runPlanToText(row.plan) : undefined;
@@ -257,6 +392,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         sandbox: Boolean(repo),
         pinnedSkills,
         persona,
+        foundation,
         task: buildTask('architect', {
           request: row.request,
           projectName,
@@ -612,18 +748,18 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   private async devSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'dev', signal);
-    return this.withRetry(row, signal, () => runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task }), session));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'dev', signal);
+    return this.withRetry(row, signal, () => runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task, foundation }), session));
   }
 
   private async qaSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'qa', signal);
-    return this.withRetry(row, signal, () => runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task }), session));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'qa', signal);
+    return this.withRetry(row, signal, () => runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task, foundation }), session));
   }
 
   private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task }), session, this.reviewMemory(row)));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'review', signal);
+    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task, foundation }), session, this.reviewMemory(row)));
   }
 
   private async finishSandbox(row: RunRow, signal: AbortSignal, art: RunArtifacts, attempts: number, plan: PlanOutput, reviewMeta: string, outcome: PublishOutcome, repoUrl: string): Promise<void> {
@@ -655,7 +791,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       },
       review: {
         headline: `Reviewed · ${noPushClaim(review.headline)}`,
-        notes: [...review.notes.map(noPushClaim), outcome.pushed ? `Pushed to ${row.branch}.` : outcome.notice],
+        notes: [...foundationNotes(review), ...review.notes.map(noPushClaim), outcome.pushed ? `Pushed to ${row.branch}.` : outcome.notice],
       },
       graph: graphLines,
       ...(branchUrl ? { branchUrl } : {}),
@@ -673,21 +809,21 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   private async devStep(row: RunRow, signal: AbortSignal, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'dev', signal);
-    const out = await this.withRetry(row, signal, () => runDev(ctx, buildLayers({ role: 'dev', pinnedSkills, persona, task })));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'dev', signal);
+    const out = await this.withRetry(row, signal, () => runDev(ctx, buildLayers({ role: 'dev', pinnedSkills, persona, task, foundation })));
     const files = out.output.files.filter((f) => safePath(f.path));
     if (!files.length) throw new Error('dev produced no usable file paths');
     return { ...out, output: { ...out.output, files } };
   }
 
   private async qaStep(row: RunRow, signal: AbortSignal, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'qa', signal);
-    return this.withRetry(row, signal, () => runQa(ctx, buildLayers({ role: 'qa', pinnedSkills, persona, task })));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'qa', signal);
+    return this.withRetry(row, signal, () => runQa(ctx, buildLayers({ role: 'qa', pinnedSkills, persona, task, foundation })));
   }
 
   private async reviewStep(row: RunRow, signal: AbortSignal, task: string) {
-    const { persona, pinnedSkills, ctx } = await this.context(row, 'review', signal);
-    return this.withRetry(row, signal, () => runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task }), this.reviewMemory(row)));
+    const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'review', signal);
+    return this.withRetry(row, signal, () => runReview(ctx, buildLayers({ role: 'review', pinnedSkills, persona, task, foundation }), this.reviewMemory(row)));
   }
 
   /** `text` is already honest for its mode (desk-check wording in text mode, the grounded headline in sandbox mode). */
@@ -743,7 +879,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       },
       review: {
         headline: `Reviewed proposal · ${honestText(review.headline, 'approved')}`,
-        notes: [...review.notes.map((n) => honestText(n, 'See the proposed patch.')), 'Nothing was run: the patch is a proposal and no repository was changed.'],
+        notes: [...foundationNotes(review), ...review.notes.map((n) => honestText(n, 'See the proposed patch.')), 'Nothing was run: the patch is a proposal and no repository was changed.'],
       },
       graph: graphLines,
     };
@@ -786,14 +922,14 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** A model or system error: the run fails with a safe notice (detail only in the server log). */
-  private async fail(row: RunRow, role: RunRole, error: unknown, signal: AbortSignal): Promise<void> {
+  private async fail(row: RunRow, role: RunRole, error: unknown, signal: AbortSignal, label: string = STAGE_OF[role]): Promise<void> {
     if (error instanceof Stop || signal.aborted) return;
-    this.logger.error(`Run ${row.id} failed in ${STAGE_OF[role]}: ${error instanceof Error ? error.message : String(error)}`);
+    this.logger.error(`Run ${row.id} failed in ${label}: ${error instanceof Error ? error.message : String(error)}`);
     const failed = await this.cas(row, {
       status: 'failed',
       stage: 'Failed',
-      stages: stagesFailed(row.stages, STAGE_OF[role]),
-      notice: error instanceof ProviderUnavailableError ? unavailableNotice(role, error) : failureNotice(role),
+      stages: stagesFailed(row.stages, label),
+      notice: error instanceof ProviderUnavailableError ? unavailableNotice(label, error) : failureNotice(label),
     });
     if (failed) await this.graph.syncRun(row.teamId, failed);
   }

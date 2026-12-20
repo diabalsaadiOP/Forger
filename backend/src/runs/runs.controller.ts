@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { approveSchema, idSchema, recentSchema, rejectSchema, startRunSchema, type StartRun } from './runs.schemas.js';
+import { answersSchema, approveSchema, idSchema, recentSchema, rejectSchema, startRunSchema, type Answers, type StartRun } from './runs.schemas.js';
 import { RunsService } from './runs.service.js';
 
 // Matches the paths and types in frontend/src/lib/api/http.ts and types.ts.
@@ -46,6 +46,13 @@ export class RunsController {
   @HttpCode(200)
   approve(@Param('id', { schema: idSchema }) id: string, @Body({ schema: approveSchema }) body: { note?: string }) {
     return this.runs.approve(id, body.note);
+  }
+
+  /** Answers to the interview questions of the Business, Authenticity and Design workflow. */
+  @Post('runs/:id/answers')
+  @HttpCode(200)
+  answer(@Param('id', { schema: idSchema }) id: string, @Body({ schema: answersSchema }) body: Answers) {
+    return this.runs.answer(id, body.answers);
   }
 
   @Post('runs/:id/reject')

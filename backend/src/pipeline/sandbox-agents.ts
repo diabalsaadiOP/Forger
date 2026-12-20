@@ -124,7 +124,7 @@ export function groundQa(out: SandboxQaOutput, commands: RecordedCommand[]): Gro
 // --- The agents ---
 
 /** The structured answer is a nicety: when the step limit ends the loop before it, `fallback` stands in (the real work is in the sandbox). */
-async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLayer[], tools: ToolSet, steps: number, prompt: string, schema: S) {
+export async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLayer[], tools: ToolSet, steps: number, prompt: string, schema: S) {
   const result = await generateText({
     model: ctx.model,
     output: Output.object({ schema }),

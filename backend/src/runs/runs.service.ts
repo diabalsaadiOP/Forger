@@ -1,14 +1,16 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { PROJECT_LOOKUP, PROJECT_VIEW, SETTINGS_READER, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { PERSONA_WRITER, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
+import { personaFromAuthenticity } from '../pipeline/foundation-flow.js';
 import { PipelineService } from '../pipeline/pipeline.service.js';
 import { RunGraph } from '../pipeline/run-graph.js';
 import { CurrentTeam } from '../session/current-team.js';
+import { answerFoundation, approveFoundation, foundationGate, rejectFoundation } from './foundation-state.js';
 import { approve, cancel, reject, startStages, type RunTransition } from './run-state.js';
 import { runCounters, runs } from './runs.schema.js';
 import type { StartRun } from './runs.schemas.js';
@@ -40,6 +42,9 @@ export class RunsService {
     private readonly models: ModelRegistry,
     private readonly pipeline: PipelineService,
     private readonly runGraph: RunGraph,
+    @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
+    @Inject(PERSONA_WRITER) private readonly personaWriter: PersonaWriter,
+    @Inject(PROJECT_PERSONA) private readonly projectPersona: ProjectPersonaSetter,
   ) {}
 
   private get teamId() {
@@ -101,8 +106,9 @@ export class RunsService {
   async start(projectId: string, input: StartRun): Promise<{ runId: string }> {
     const project = await this.requireProject(projectId);
     const [personas, roles] = await Promise.all([this.settings.personas(this.teamId, projectId), this.settings.roleSetups(this.teamId, projectId)]);
-    const persona = personas.find((p) => p.id === input.personaId);
-    if (!persona) throw new BadRequestException(`Unknown persona "${input.personaId}" for this project.`);
+    // the chosen persona, else the project's own; a project may have none yet (agents then run without persona rules)
+    if (input.personaId && !personas.some((p) => p.id === input.personaId)) throw new BadRequestException(`Unknown persona "${input.personaId}" for this project.`);
+    const persona = personas.find((p) => p.id === (input.personaId ?? project.personaId));
     for (const setup of roles) {
       const chosen = input.models[setup.role];
       if (!setup.models.some((m) => m.id === chosen)) throw new BadRequestException(`Unknown model "${chosen}" for the ${setup.role} role.`);
@@ -129,13 +135,13 @@ export class RunsService {
         status: 'running',
         stage: 'Architect',
         branch: `forger/${id}`,
-        personaName: persona.name,
+        personaName: persona?.name ?? 'No persona yet',
         startedBy: this.current.user.name,
         startedAt: new Date(),
         stages: startStages(),
         models: input.models,
         artifacts: {
-          personaId: persona.id,
+          ...(persona ? { personaId: persona.id } : {}),
           workMs: 0,
           senders: [],
           graphSaved: [],
@@ -148,15 +154,62 @@ export class RunsService {
   }
 
   async approve(id: string, note: string | undefined) {
+    const gate = foundationGate(await this.row(id));
+    if (gate === 'review') return this.approveDocument(id);
+    if (gate === 'answers') throw new ConflictException('Answer the questions first: this run is waiting for your answers, not for an approval.');
     const detail = await this.transition(id, (r) => approve(r, note, this.current.user.name));
     this.pipeline.launchBuild(this.teamId, id, note);
     return detail;
   }
 
   async reject(id: string, reason: string) {
+    const gate = foundationGate(await this.row(id));
+    if (gate === 'review') {
+      const detail = await this.transition(id, (r) => rejectFoundation(r, reason));
+      this.pipeline.launchPlan(this.teamId, id); // the same agent writes the document again with the reason
+      return detail;
+    }
+    if (gate === 'answers') throw new ConflictException('Answer the questions first: this run is waiting for your answers.');
     const detail = await this.transition(id, (r) => reject(r, reason));
     this.pipeline.launchPlan(this.teamId, id, reason);
     return detail;
+  }
+
+  /** The founder answers the interview questions (any may be "I don't know"); the workflow goes on. */
+  async answer(id: string, answers: { id: string; text: string }[]) {
+    const detail = await this.transition(id, (r) => answerFoundation(r, answers));
+    this.pipeline.launchPlan(this.teamId, id);
+    return detail;
+  }
+
+  /** Approves the document at the gate: it becomes the project's current version of that document, then the workflow goes on. */
+  private async approveDocument(id: string) {
+    let approved: { kind: 'business' | 'authenticity' | 'design'; title: string; content: string } | undefined;
+    const detail = await this.transition(id, (r) => {
+      const t = approveFoundation(r, this.current.user.name);
+      approved = t.approved;
+      return { status: t.status, stage: t.stage, stages: t.stages, notice: t.notice, artifacts: t.artifacts };
+    });
+    const row = await this.row(id);
+    // shortcut: the approval and the stored document are two writes, not one transaction; an error here is logged and the next run sees the old document
+    if (approved) await this.docs.saveFoundation(this.teamId, row.projectId, approved.kind, approved.title, approved.content).catch((e: unknown) => this.logger.error(`Approved ${approved!.kind} document of ${id} not stored: ${e instanceof Error ? e.message : String(e)}`));
+    if (approved?.kind === 'authenticity') await this.deriveProjectPersona(row.projectId, approved.content);
+    this.pipeline.launchPlan(this.teamId, id);
+    return detail;
+  }
+
+  /** The approved Authenticity document becomes the project's persona and its default: the voice and rules every later agent follows. */
+  private async deriveProjectPersona(projectId: string, authenticity: string) {
+    try {
+      const project = await this.requireProject(projectId);
+      const persona = personaFromAuthenticity(project.name, authenticity);
+      if (!persona) return;
+      const id = `${projectId}-persona-from-authenticity`;
+      await this.personaWriter.upsertProjectPersona(this.teamId, projectId, { ...persona, id });
+      await this.projectPersona.setPersona(this.teamId, projectId, id);
+    } catch (error) {
+      this.logger.error(`Persona of ${projectId} not derived from its authenticity document: ${error instanceof Error ? error.message : String(error)}`); // never fails the approval
+    }
   }
 
   async cancel(id: string) {
@@ -233,6 +286,7 @@ export class RunsService {
     };
     if (r.artifacts?.mode) detail.mode = r.artifacts.mode;
     if (r.notice) detail.notice = r.notice;
+    if (r.artifacts?.foundation) detail.foundation = r.artifacts.foundation;
     if (r.plan) detail.plan = r.plan;
     if (r.result) detail.result = { ...r.result, patchAvailable: Boolean(r.artifacts?.patchText) };
     return detail;

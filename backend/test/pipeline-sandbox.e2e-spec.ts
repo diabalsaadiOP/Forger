@@ -20,11 +20,13 @@ import { projects } from '../src/projects/projects.schema.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as foundationSchema from '../src/foundation/foundation.schema.js';
 import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { HostGit } from '../src/sandbox/host-git.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
+import { seedFoundation } from './foundation-fixtures.js';
 import { createTestDatabase, type TestDatabase } from './db-test-utils.js';
 import { FakeSandboxService, type FakeMode } from './fake-sandbox.js';
 import { devSummary, qaVerdict, sandboxHappy, sandboxModel, type SbScript } from './sandbox-model.js';
@@ -119,7 +121,7 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     git(seedDir, 'commit', '-q', '-m', 'init');
     git(seedDir, 'push', '-q', 'origin', 'HEAD:main');
 
-    t = await createTestDatabase('pipesbx', { ...projectsSchema, ...runsSchema, ...usageSchema });
+    t = await createTestDatabase('pipesbx', { ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema });
     const direct = (process.env.DATABASE_URL ?? '').replace('-pooler', '');
     pool = new Pool({ connectionString: direct, max: 6, options: `-c search_path=${t.schemaName}` });
     db = drizzle({ client: pool });
@@ -147,6 +149,7 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     await app.init();
     pipeline = app.get(PipelineService);
     await seed(db, TEAM);
+    await seedFoundation(db, TEAM, ['client-portal']);
     await setRepo(bare);
     // everything the process writes (Nest logs included) is scanned for the token at the end
     for (const stream of [process.stdout, process.stderr]) {

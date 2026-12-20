@@ -20,6 +20,8 @@ import { PipelineService } from '../src/pipeline/pipeline.service.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import { seedFoundation } from './foundation-fixtures.js';
+import * as foundationSchema from '../src/foundation/foundation.schema.js';
 import * as usageSchema from '../src/usage/usage.schema.js';
 import { runCounters, runs } from '../src/runs/runs.schema.js';
 import { HostGit } from '../src/sandbox/host-git.js';
@@ -112,7 +114,7 @@ describe('Projects create and delete (e2e)', () => {
     git(seedDir, 'commit', '-q', '-m', 'init');
     git(seedDir, 'push', '-q', 'origin', 'HEAD:main');
 
-    t = await createTestDatabase('crud', { ...projectsSchema, ...runsSchema, ...usageSchema, ...chatSchema, ...settingsSchema });
+    t = await createTestDatabase('crud', { ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema, ...chatSchema, ...settingsSchema });
     g = createTestGraph('crud');
     TEAM = g.teamId;
     OTHER_GRAPH_TEAM = `${g.teamId}-b`; // nodes of another team, tagged by testRun for cleanup
@@ -171,12 +173,12 @@ describe('Projects create and delete (e2e)', () => {
     ])('accepts %s and stores github.com/acme/billing', async (repoUrl) => {
       const name = `Form ${Math.random().toString(36).slice(2, 8)}`;
       const res = await http().post('/api/projects').send({ name, repoUrl }).expect(201);
-      expect(res.body).toMatchObject({ name, repoUrl: 'github.com/acme/billing', persona: { id: 'enterprise-saas', name: 'Enterprise SaaS' }, status: 'idle', repoTokenSet: false });
+      expect(res.body).toMatchObject({ name, repoUrl: 'github.com/acme/billing', persona: { id: '', name: 'Not set yet' }, status: 'idle', repoTokenSet: false });
       expect(await db.select().from(projects).where(eq(projects.id, res.body.id))).toMatchObject([{ teamId: TEAM, repoUrl: 'github.com/acme/billing' }]);
       expect((await http().get(`/api/projects/${res.body.id}`).expect(200)).body).toEqual(res.body);
     });
 
-    it('derives the id from the name and defaults to the first persona; a chosen persona is kept', async () => {
+    it('derives the id from the name; no persona is assumed (a project gets its own from its Authenticity document); a chosen persona is kept', async () => {
       const a = await http().post('/api/projects').send({ name: "  Acme & Sons' App_v1.2  ", repoUrl: 'github.com/a/b', personaId: 'fintech-api' }).expect(201);
       expect(a.body).toMatchObject({ id: 'acme-sons-app-v1-2', name: "Acme & Sons' App_v1.2", persona: { id: 'fintech-api' } });
       const long = await http().post('/api/projects').send({ name: 'x'.repeat(60), repoUrl: 'github.com/a/b' }).expect(201);
@@ -312,6 +314,7 @@ describe('Projects create and delete (e2e)', () => {
 
     it('with a run in flight: the worker is aborted, the sandbox closed once, nothing is written afterwards and no node reappears', async () => {
       await db.insert(projects).values({ teamId: TEAM, id: 'inflight', name: 'Inflight', repoUrl: bare, personaId: 'enterprise-saas' });
+      await seedFoundation(db, TEAM, ['inflight']); // approved documents: the run goes straight to the Architect
       fake.hold = new Promise<void>(() => undefined);
       script = (c) => (c.role === 'dev' && c.step === 0 ? { tool: 'run_command', input: { command: 'sleep 600' } } : sandboxHappy(c));
       const id = (await http().post('/api/projects/inflight/runs').send(body).expect(201)).body.runId as string;
@@ -343,6 +346,7 @@ describe('Projects create and delete (e2e)', () => {
 
     it('a run waiting at the approval gate is cancelled and removed without a worker', async () => {
       await db.insert(projects).values({ teamId: TEAM, id: 'gated', name: 'Gated', repoUrl: bare, personaId: 'enterprise-saas' });
+      await seedFoundation(db, TEAM, ['gated']);
       const id = (await http().post('/api/projects/gated/runs').send(body).expect(201)).body.runId as string;
       for (let i = 0; i < 500; i++) {
         if ((await http().get(`/api/runs/${id}`).expect(200)).body.status === 'waiting') break;

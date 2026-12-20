@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import request from 'supertest';
@@ -16,13 +16,17 @@ import { PipelineService } from '../src/pipeline/pipeline.service.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as foundationSchema from '../src/foundation/foundation.schema.js';
+import { projectDocs } from '../src/foundation/foundation.schema.js';
+import * as settingsSchema from '../src/settings/settings.schema.js';
 import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
+import { seedFoundation } from './foundation-fixtures.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
 import { FakeSandboxService } from './fake-sandbox.js';
-import { happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
+import { authenticityDraft, happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
 
 // The real AppModule on a throwaway schema, ModelRegistry returning a scripted mock model: no Google calls.
 const flash = 'gemini-3.5-flash-lite';
@@ -85,7 +89,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     );
 
   beforeAll(async () => {
-    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema, ...usageSchema });
+    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema, ...settingsSchema });
     g = createTestGraph('pipeline');
     const direct = loadTestEnv().DATABASE_URL.replace('-pooler', '');
     pool = new Pool({ connectionString: direct, max: 6, options: `-c search_path=${t.schemaName}` });
@@ -115,6 +119,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     await app.init();
     pipeline = app.get(PipelineService);
     await seed(db, g.teamId);
+    await seedFoundation(db, g.teamId, ['client-portal']);
   }, 60_000);
 
   afterAll(async () => {
@@ -150,8 +155,10 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       toolCallTotal: 1,
     });
     expect(run.plan.tokens).toMatch(/tokens$/);
-    expect(run.plan.promptLayers.map((l: { kind: string }) => l.kind)).toEqual(['fixed', 'fixed', 'persona', 'generated']);
+    expect(run.plan.promptLayers.map((l: { kind: string }) => l.kind)).toEqual(['fixed', 'fixed', 'persona', 'persona', 'generated']); // the approved foundation is the fourth layer
     expect(run.plan.promptLayers[1].label).toBe('2 · Architect role');
+    expect(run.plan.promptLayers.map((l: { label: string }) => l.label.slice(0, 3))).toEqual(['1 ·', '2 ·', '3 ·', '4 ·', '5 ·']);
+    expect(run.plan.promptLayers[3].label).toBe('4 · Project foundation');
     const artifacts = await nodes('Artifact', id);
     expect(artifacts).toEqual([{ id: `${id}-plan`, title: 'Plan: Add dark mode', summary: plan.approach, kind: 'plan', runId: id, projectId: 'client-portal' }]);
     expect(await nodes('Decision', id)).toEqual([expect.objectContaining({ id: `${id}-decision`, kind: 'decision', title: plan.decision.title, runId: id })]);
@@ -190,15 +197,181 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     await waitFor(id, 'done');
     const runUsage = (await http().get(`/api/runs/${id}/usage`).expect(200)).body;
     // the scripted model reports 100 in + 50 out per call; the Architect also runs the persona check (a second call)
-    expect(runUsage.bySource.map((s: { source: string }) => s.source)).toEqual(['architect', 'dev', 'qa', 'review']);
-    expect(runUsage.bySource[0]).toMatchObject({ source: 'architect', calls: 2, inputTokens: 200, outputTokens: 100, totalTokens: 300 });
-    expect(runUsage.bySource[1]).toMatchObject({ source: 'dev', calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 });
-    expect(runUsage.total).toMatchObject({ calls: 5, inputTokens: 500, outputTokens: 250, totalTokens: 750 });
+    expect(runUsage.bySource.map((s: { source: string }) => s.source)).toEqual(['foundation', 'architect', 'dev', 'qa', 'review']);
+    expect(runUsage.bySource[1]).toMatchObject({ source: 'architect', calls: 2, inputTokens: 200, outputTokens: 100, totalTokens: 300 });
+    expect(runUsage.bySource[2]).toMatchObject({ source: 'dev', calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 });
+    expect(runUsage.bySource[0]).toMatchObject({ source: 'foundation', calls: 1, totalTokens: 150 }); // the triage that found the approved documents still apply
+    expect(runUsage.total).toMatchObject({ calls: 6, inputTokens: 600, outputTokens: 300, totalTokens: 900 });
     const projectUsage = (await http().get('/api/projects/client-portal/usage').expect(200)).body;
     const mine = projectUsage.runs.find((r: { runId: string }) => r.runId === id);
-    expect(mine).toMatchObject({ calls: 5, totalTokens: 750 });
-    expect(projectUsage.total.totalTokens).toBeGreaterThanOrEqual(750);
+    expect(mine).toMatchObject({ calls: 6, totalTokens: 900 });
+    expect(projectUsage.total.totalTokens).toBeGreaterThanOrEqual(900);
     await http().get('/api/projects/nope/usage').expect(404);
+  });
+
+  describe('Business, Authenticity and Design workflow', () => {
+    // billing and forger start without approved documents in every test (earlier tests approve some)
+    beforeEach(async () => {
+      await db.delete(projectDocs).where(and(eq(projectDocs.teamId, g.teamId), inArray(projectDocs.projectId, ['billing', 'forger'])));
+    });
+    const startOn = async (projectId: string) => (await http().post(`/api/projects/${projectId}/runs`).send(body).expect(201)).body.runId as string;
+    const act = (id: string, what: 'approve' | 'reject' | 'answers', payload: object = {}) => http().post(`/api/runs/${id}/${what}`).send(payload);
+    /** Waits until the run waits at a founder gate of the workflow (not at the plan gate). */
+    const atGate = async (id: string, gate: 'answers' | 'review') => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const run = await get(id);
+        if (run.status === 'waiting' && run.foundation?.gate === gate) return run;
+        if (run.status === 'failed' || Date.now() > deadline) throw new Error(`run ${id} is ${run.status} (${run.stage}), expected the ${gate} gate`);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    };
+
+    it('the first run of a project asks the interview, then drafts and waits for each document, then plans', async () => {
+      const id = await startOn('billing'); // no approved documents yet
+      const asking = await atGate(id, 'answers');
+      expect(asking.stage).toBe('Interview questions');
+      expect(asking.foundation).toMatchObject({ interview: true, kinds: ['business', 'authenticity', 'design'], step: 'interview' });
+      expect(asking.foundation.questions.map((q: { id: string }) => q.id)).toEqual(['q1', 'q2']);
+      expect(asking.stages.map((s: { label: string }) => s.label)).toEqual(['Interview', 'Business', 'Authenticity', 'Design', 'Architect', 'Approve plan', 'Dev', 'QA', 'Review']);
+      expect(asking.stages[0]).toMatchObject({ state: 'gate' });
+      expect(mock.calls.architect).toBe(0);
+      await act(id, 'approve').expect(409); // answers first
+      await act(id, 'answers', { answers: [{ id: 'q9', text: 'x' }] }).expect(400);
+
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'Hotel receptionists' }] }).expect(200);
+      const business = await atGate(id, 'review');
+      expect(business.stage).toBe('Business review');
+      expect(business.foundation.draft).toMatchObject({ kind: 'business', title: 'Business documentation' });
+      expect(business.foundation.qa).toEqual([{ question: 'Who will use this day to day?', answer: 'Hotel receptionists' }, { question: 'Which languages must it support?', answer: "I don't know." }]);
+      expect(mock.prompts.at(-1)).toContain('Hotel receptionists'); // the answer reached the writer
+      expect((await http().get('/api/projects/billing/documents').expect(200)).body).toEqual([]); // nothing is the project's document until approved
+
+      await act(id, 'approve').expect(200);
+      const auth = await atGate(id, 'review');
+      expect(auth.foundation.draft.kind).toBe('authenticity');
+      expect(auth.foundation.draft.gate).toMatchObject({ passed: true, average: 2 });
+      expect(mock.prompts.at(-1)).toContain('approved_business'); // later documents are written from the approved earlier ones
+      expect((await db.select().from(projectsSchema.projects).where(eq(projectsSchema.projects.id, 'billing')))[0]!.personaId).not.toContain('from-authenticity'); // not yet: only the approved document creates it
+      await act(id, 'approve').expect(200);
+      // the approved Authenticity document becomes the project's persona and default
+      expect((await db.select().from(projectsSchema.projects).where(eq(projectsSchema.projects.id, 'billing')))[0]!.personaId).toBe('billing-persona-from-authenticity');
+      const personas = (await http().get('/api/projects/billing/settings/personas').expect(200)).body;
+      expect(personas.find((p: { id: string }) => p.id === 'billing-persona-from-authenticity')).toMatchObject({ scope: 'project' });
+      expect(personas.find((p: { id: string }) => p.id === 'billing-persona-from-authenticity').description).toContain('Always: ALWAYS 1');
+
+      const design = await atGate(id, 'review');
+      expect(design.foundation.draft.kind).toBe('design');
+      await act(id, 'approve').expect(200);
+
+      const plan = await waitFor(id, 'waiting'); // now the usual Architect plan and approval gate
+      expect(plan.stage).toBe('Approval gate');
+      expect(plan.plan).toBeTruthy();
+      expect(plan.foundation).toMatchObject({ step: 'done', approved: ['business', 'authenticity', 'design'] });
+      expect(plan.stages.slice(0, 4).map((s: { state: string }) => s.state)).toEqual(['done', 'done', 'done', 'done']);
+      expect(mock.prompts.some((p) => p.includes('<project_foundation>') && p.includes('Approved') === false && p.includes('Product summary'))).toBe(true); // the Architect saw the approved documents
+      const docs = (await http().get('/api/projects/billing/documents').expect(200)).body;
+      expect(docs.map((d: { kind: string; status: string; version: number }) => [d.kind, d.status, d.version])).toEqual([['business', 'approved', 1], ['authenticity', 'approved', 1], ['design', 'approved', 1]]);
+
+      await act(id, 'approve').expect(200);
+      const done = await waitFor(id, 'done');
+      expect(done.result).toBeTruthy();
+      expect(mock.prompts.filter((p) => p.includes('<project_foundation>')).length).toBeGreaterThanOrEqual(4); // Architect, Dev, QA and Review all got it
+      expect(mock.calls).toMatchObject({ triage: 0, interview: 1, business: 1, authenticity: 1, design: 1 });
+    });
+
+    it('sending a draft back with a reason makes the same agent write it again, seeing the old draft and the reason', async () => {
+      reset((role, call, s) => (role === 'interview' ? { questions: [] } : happy(role, call, s)));
+      const id = await startOn('forger');
+      const first = await atGate(id, 'review'); // no questions: straight to the Business draft
+      expect(first.foundation.draft.kind).toBe('business');
+      expect(first.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: 'nothing to ask' });
+      await act(id, 'reject', { reason: 'Add the invoicing feature' }).expect(200);
+      const second = await atGate(id, 'review');
+      expect(second.foundation.draft.kind).toBe('business');
+      expect(mock.calls.business).toBe(2);
+      const prompt = mock.prompts.at(-1)!;
+      expect(prompt).toContain('Add the invoicing feature');
+      expect(prompt).toContain('previous_draft');
+      await act(id, 'reject', { reason: 'x' }).expect(200);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+      await pipeline.whenIdle();
+    });
+
+    it('an authenticity draft that does not pass gets one round of follow-up questions, then goes to the founder with the failing rules shown', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { questions: [] };
+        if (role === 'authenticity') return authenticityDraft(2, '', call === 1 ? { followUps: [{ text: 'Which law applies to guest data?', why: 'Trust and compliance' }] } : {}); // scores of 2 without evidence are assumptions
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200); // business
+      const ask = await atGate(id, 'answers'); // follow-up from the Authenticity gate
+      expect(ask.stage).toBe('Authenticity questions');
+      expect(ask.foundation).toMatchObject({ step: 'authenticity', rounds: 2 });
+      expect(ask.foundation.questions[0].text).toContain('guest data');
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'Jordan data protection law' }] }).expect(200);
+      const draft = await atGate(id, 'review');
+      expect(draft.foundation.draft.gate).toMatchObject({ passed: false, average: 1 }); // no evidence: assumptions only
+      expect(draft.foundation.draft.gate.rules.find((r: { n: number }) => r.n === 1).ok).toBe(true);
+      expect(draft.foundation.draft.gate.rules.find((r: { n: number }) => r.n === 2).ok).toBe(false);
+      expect(draft.foundation.draft.gate.failing.length).toBeGreaterThan(0);
+      expect(mock.calls.authenticity).toBe(2);
+      await act(id, 'approve').expect(200); // the founder may still approve: rule 5 is their signature
+      await atGate(id, 'review');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+      await pipeline.whenIdle();
+    });
+
+    it('later runs follow triage: a medium change refreshes the design only and replaces that document (version 2)', async () => {
+      reset((role, call, s) => (role === 'triage' ? { complexity: 'medium', refresh: ['design'], reason: 'Adds a settings screen' } : happy(role, call, s)));
+      const id = await startOn('client-portal'); // has approved documents
+      const review = await atGate(id, 'review');
+      expect(review.foundation).toMatchObject({ interview: false, kinds: ['design'], step: 'design' });
+      expect(review.foundation.reason).toContain('Adds a settings screen');
+      expect(review.stages.map((s: { label: string }) => s.label).slice(0, 2)).toEqual(['Design', 'Architect']);
+      await act(id, 'approve').expect(200);
+      await waitFor(id, 'waiting'); // Architect plan
+      const docs = (await http().get('/api/projects/client-portal/documents').expect(200)).body;
+      expect(docs.find((d: { kind: string }) => d.kind === 'design')).toMatchObject({ version: 2, status: 'approved' });
+      expect(docs.find((d: { kind: string }) => d.kind === 'business')).toMatchObject({ version: 1 });
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('a small change skips the workflow, and a failing triage never blocks a run', async () => {
+      const small = await toGate(); // happy triage: small
+      expect((await get(small)).foundation).toMatchObject({ kinds: [], step: 'done' });
+      expect((await get(small)).stages.map((s: { label: string }) => s.label)).toEqual(['Architect', 'Approve plan', 'Dev', 'QA', 'Review']);
+      reset((role, call, s) => {
+        if (role === 'triage') throw new Error('triage exploded');
+        return happy(role, call, s);
+      });
+      const id = await toGate();
+      expect((await get(id)).foundation).toMatchObject({ kinds: [], step: 'done' });
+    });
+
+    it('cancelling while the run waits for answers works and nothing runs afterwards', async () => {
+      const id = await startOn('billing');
+      await atGate(id, 'answers');
+      const cancelled = (await http().post(`/api/runs/${id}/cancel`).send({}).expect(200)).body;
+      expect(cancelled.status).toBe('cancelled');
+      await pipeline.whenIdle();
+      await act(id, 'answers', { answers: [] }).expect(409);
+      expect(mock.calls.business).toBe(0);
+    });
+
+    it('a model error in a foundation agent fails the run naming that agent, with no provider text', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { questions: [] };
+        if (role === 'business') throw new Error('provider exploded: key AIzaSySECRET');
+        return happy(role, call, s);
+      });
+      const run = await waitFor(await startOn('forger'), 'failed');
+      expect(run.notice).toMatch(/^The Business agent could not finish/);
+      expect(JSON.stringify(run)).not.toMatch(/AIza|SECRET|exploded/);
+      expect(run.stages.find((s: { label: string }) => s.label === 'Business')).toMatchObject({ note: { text: 'failed', tone: 'bad' } });
+    });
   });
 
   it('only the Architect and Review are offered graph_search; Dev and QA are not', async () => {

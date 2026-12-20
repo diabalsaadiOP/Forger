@@ -3,6 +3,7 @@ import { AiModule } from './ai/ai.module.js';
 import { ChatModule } from './chat/chat.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { FoundationModule } from './foundation/foundation.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PipelineModule } from './pipeline/pipeline.module.js';
@@ -29,6 +30,7 @@ import { UsageModule } from './usage/usage.module.js';
     SettingsModule,
     ChatModule,
     UsageModule,
+    FoundationModule,
   ],
 })
 export class AppModule {}

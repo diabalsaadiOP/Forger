@@ -33,7 +33,7 @@ const SUMS = {
   totalTokens: sql<number>`coalesce(sum(${tokenUsage.totalTokens}), 0)::int`,
   calls: sql<number>`count(*)::int`,
 };
-const SOURCE_ORDER = ['architect', 'dev', 'qa', 'review', 'chat'];
+const SOURCE_ORDER = ['foundation', 'architect', 'dev', 'qa', 'review', 'chat'];
 const ZERO: UsageTotals = { inputTokens: 0, outputTokens: 0, totalTokens: 0, calls: 0 };
 
 const total = (rows: UsageTotals[]): UsageTotals =>

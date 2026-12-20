@@ -161,6 +161,41 @@ describe('Settings endpoints (e2e)', () => {
     });
   });
 
+  describe('personas are data: add, edit, delete', () => {
+    const personas = async (project: string) => (await http().get(`/api/projects/${project}/settings/personas`).expect(200)).body as { id: string; name: string; description: string; scope: string }[];
+
+    it('adds a project persona and a team persona, 409 on a duplicate name, and rejects bad input', async () => {
+      const mine = await http().post('/api/projects/billing/personas').send({ name: 'Calm clerk', summary: 'Calm voice. Always short sentences.', scope: 'project' }).expect(201);
+      expect(mine.body).toMatchObject({ id: 'billing-persona-calm-clerk', name: 'Calm clerk', description: 'Calm voice. Always short sentences.', scope: 'project' });
+      await http().post('/api/projects/billing/personas').send({ name: 'Calm clerk', summary: 'again', scope: 'project' }).expect(409);
+      expect((await personas('client-portal')).map((p) => p.name)).not.toContain('Calm clerk'); // another project does not see it
+      const team = await http().post('/api/projects/billing/personas').send({ name: 'House voice', summary: 'Plain.', scope: 'team' }).expect(201);
+      expect(team.body.scope).toBe('team');
+      expect((await personas('client-portal')).map((p) => p.name)).toContain('House voice'); // every project sees a team persona
+      for (const bad of [{ name: '', summary: 'x', scope: 'team' }, { name: 'a', summary: '', scope: 'team' }, { name: 'a', summary: 'x'.repeat(1501), scope: 'team' }, { name: 'a', summary: 'x', scope: 'galaxy' }]) {
+        await http().post('/api/projects/billing/personas').send(bad).expect(400);
+      }
+      await http().post('/api/projects/nope/personas').send({ name: 'x', summary: 'y', scope: 'team' }).expect(404);
+    });
+
+    it('edits name and description, 409 when the new name is taken, 404 for another project\'s persona or an unknown id', async () => {
+      const edited = await http().put('/api/projects/billing/personas/billing-persona-calm-clerk').send({ name: 'Calm clerk v2', summary: 'Calmer.' }).expect(200);
+      expect(edited.body).toMatchObject({ id: 'billing-persona-calm-clerk', name: 'Calm clerk v2', description: 'Calmer.' });
+      await http().put('/api/projects/billing/personas/billing-persona-calm-clerk').send({ name: 'House voice', summary: 'x' }).expect(200); // a project row may share a team row's name (it overrides it)
+      await http().put('/api/projects/client-portal/personas/billing-persona-calm-clerk').send({ name: 'Hijack', summary: 'x' }).expect(404);
+      await http().put('/api/projects/billing/personas/nope').send({ name: 'x', summary: 'y' }).expect(404);
+      await http().put('/api/projects/billing/personas/ponytail').send({ name: 'x', summary: 'y' }).expect(404); // not a persona row
+    });
+
+    it('deletes a persona, 404 the second time, and not another project\'s', async () => {
+      await http().delete('/api/projects/client-portal/personas/billing-persona-calm-clerk').expect(404);
+      await http().delete('/api/projects/billing/personas/billing-persona-calm-clerk').expect(204);
+      await http().delete('/api/projects/billing/personas/billing-persona-calm-clerk').expect(404);
+      await http().delete('/api/projects/billing/personas/team-persona-house-voice').expect(204); // a team persona can be removed too
+      expect((await personas('billing')).map((p) => p.id)).not.toContain('team-persona-house-voice');
+    });
+  });
+
   it('keeps the contract tokens resolvable', () => {
     expect(app.get<ProjectLookup>(PROJECT_LOOKUP)).toBe(lookup);
   });

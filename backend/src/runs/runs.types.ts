@@ -1,3 +1,4 @@
+import type { FoundationKind } from '../contracts/services.js';
 import type { DevOutput, PlanOutput, QaOutput, ReviewOutput } from '../pipeline/schemas.js';
 
 // Mirrors frontend/src/lib/api/types.ts (RunStage, RunPlan, RunResult, RunDetail, RunSummary).
@@ -69,12 +70,53 @@ export type RunDetail = {
   /** Set once the build phase started; absent while planning and on seeded runs (treat as 'text'). */
   mode?: RunMode;
   notice?: string;
+  /** The workflow before planning: its questions or draft while it waits for the founder. */
+  foundation?: FoundationState;
   plan?: RunPlan;
   result?: RunResult;
 };
 
 /** QA's verdict after it was checked against the recorded commands. `unverified`: no test ran, so nothing is claimed. */
 export type GroundedQa = { verdict: 'pass' | 'fail' | 'unverified'; headline: string; detail: string; issues: string[]; commands: QaCommand[] };
+
+export type FoundationQuestion = { id: string; text: string; why: string };
+export type FoundationDraft = {
+  kind: FoundationKind;
+  title: string;
+  content: string;
+  /** Authenticity only: the pass rules, computed by the pipeline from the scores (not from the model's words). */
+  gate?: AuthGate;
+};
+/** The Authenticity pass rules 1 to 4; rule 5 (the signature) is the founder approving the draft. */
+export type AuthGate = {
+  passed: boolean;
+  average: number;
+  rules: { n: number; text: string; ok: boolean }[];
+  /** The dimensions that block a pass, lowest first. */
+  failing: { id: number; name: string; score: number }[];
+  dimensions: { id: number; name: string; lens: string; score: number; summary: string }[];
+};
+/** Where the Business, Authenticity and Design workflow of a run stands. Lives in the run's artifacts. */
+export type FoundationState = {
+  /** What this run (re)writes, in order. */
+  kinds: FoundationKind[];
+  interview: boolean;
+  /** Why these stages (or none) were chosen. */
+  reason: string;
+  step: 'interview' | FoundationKind | 'done';
+  /** Question rounds used so far. */
+  rounds: number;
+  /** Waiting on the founder: `answers` (questions below) or `review` (the draft below). */
+  gate?: 'answers' | 'review';
+  questions?: FoundationQuestion[];
+  /** Every question answered so far. */
+  qa: { question: string; answer: string }[];
+  draft?: FoundationDraft;
+  /** Approved in this run. */
+  approved: FoundationKind[];
+  /** The founder's reason for sending a draft back. */
+  feedback?: string;
+};
 
 /** Stage outputs kept on the run (model output, bounded by the pipeline schemas). Seeded runs have none. */
 export type RunArtifacts = {
@@ -99,4 +141,6 @@ export type RunArtifacts = {
   senders: ('QA' | 'Review')[];
   /** Artifact kinds saved to the knowledge graph so far. */
   graphSaved: string[];
+  /** The Business, Authenticity and Design workflow that runs before the Architect (absent on runs from before it existed). */
+  foundation?: FoundationState;
 };

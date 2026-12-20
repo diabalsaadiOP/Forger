@@ -52,7 +52,7 @@ export class ProjectViewService implements ProjectViewReader {
       id: p.id,
       name: p.name,
       repoUrl: p.repoUrl,
-      persona: { id: p.personaId, name: personas.find((x) => x.id === p.personaId)?.name ?? p.personaId },
+      persona: personas.some((x) => x.id === p.personaId) ? { id: p.personaId, name: personas.find((x) => x.id === p.personaId)!.name } : { id: '', name: 'Not set yet' }, // a missing or deleted persona is shown as none
       skillCount: counts.skills,
       mcpCount: counts.mcpServers,
       status: running ? 'running' : waiting > 0 ? 'waiting' : 'idle',

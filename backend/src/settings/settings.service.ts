@@ -1,13 +1,13 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, isNull, or } from 'drizzle-orm';
-import { PROJECT_LOOKUP, type ModelOption, type ProjectLookup, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
+import { PROJECT_LOOKUP, type ModelOption, type PersonaWriter, type ProjectLookup, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { parseGitUrl } from './git-url.js';
 import { effective } from './resolve-overrides.js';
 import { settingsItems, type SettingsRow } from './settings.schema.js';
-import type { AddSkill, Tab } from './settings.schemas.js';
+import type { AddPersona, AddSkill, Tab, UpdatePersona } from './settings.schemas.js';
 
 /** Mirrors `SettingItem` in frontend/src/lib/api/types.ts. */
 export type SettingItemDto = { id: string; name: string; description: string; scope: 'team' | 'project'; detail?: string; enabled?: boolean };
@@ -23,6 +23,9 @@ const toDto = (r: SettingsRow): SettingItemDto => ({
   ...(r.enabled !== null && { enabled: r.enabled }),
 });
 
+/** a-z0-9 and dashes, at most 40 characters, never empty (the id of a persona made from its name). */
+export const personaSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40).replace(/-+$/, '') || 'persona';
+
 const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const modelList = (v: unknown): ModelOption[] =>
   Array.isArray(v)
@@ -30,7 +33,7 @@ const modelList = (v: unknown): ModelOption[] =>
     : [];
 
 @Injectable()
-export class SettingsService implements SettingsReader {
+export class SettingsService implements SettingsReader, PersonaWriter {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     @Inject(PROJECT_LOOKUP) private readonly projects: ProjectLookup,
@@ -65,6 +68,71 @@ export class SettingsService implements SettingsReader {
       .returning();
     if (!row) throw new ConflictException(`A ${input.scope} skill named ${parsed.name} already exists.`);
     return toDto(row);
+  }
+
+  // ---- personas: a persona is a voice and a set of rules that goes into every agent's prompt ----
+
+  async addPersona(projectId: string, input: AddPersona): Promise<SettingItemDto> {
+    await this.requireProject(projectId);
+    const slug = personaSlug(input.name);
+    // shortcut: any member may add a team-scope persona, restrict to Owners once auth exists
+    const [row] = await this.db
+      .insert(settingsItems)
+      .values({
+        id: input.scope === 'team' ? `team-persona-${slug}` : `${projectId}-persona-${slug}`,
+        teamId: this.currentTeam.teamId,
+        projectId: input.scope === 'team' ? null : projectId,
+        kind: 'personas',
+        name: input.name,
+        description: input.summary,
+        detail: input.name.split(/\s+/)[0] ?? null,
+      })
+      .onConflictDoNothing() // the unique constraint is the real duplicate check, also under concurrent adds
+      .returning();
+    if (!row) throw new ConflictException(`A ${input.scope} persona named ${input.name} already exists.`);
+    return toDto(row);
+  }
+
+  async updatePersona(projectId: string, personaId: string, input: UpdatePersona): Promise<SettingItemDto> {
+    await this.requireProject(projectId);
+    try {
+      const [row] = await this.db
+        .update(settingsItems)
+        .set({ name: input.name, description: input.summary })
+        .where(this.ownPersona(projectId, personaId))
+        .returning();
+      if (!row) throw new NotFoundException(`Unknown persona ${personaId}`);
+      return toDto(row);
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      throw new ConflictException(`A persona named ${input.name} already exists here.`); // the only other failure of this update is the unique name
+    }
+  }
+
+  /** Projects that used it as their default simply have no persona afterwards. Past runs keep the persona name they stored. */
+  async removePersona(projectId: string, personaId: string): Promise<void> {
+    await this.requireProject(projectId);
+    const [row] = await this.db.delete(settingsItems).where(this.ownPersona(projectId, personaId)).returning({ id: settingsItems.id });
+    if (!row) throw new NotFoundException(`Unknown persona ${personaId}`);
+  }
+
+  /** The row must be this team's and either team-scoped or this project's: never another project's row. */
+  private ownPersona(projectId: string, personaId: string) {
+    return and(
+      eq(settingsItems.id, personaId),
+      eq(settingsItems.teamId, this.currentTeam.teamId),
+      eq(settingsItems.kind, 'personas'),
+      or(isNull(settingsItems.projectId), eq(settingsItems.projectId, projectId)),
+    );
+  }
+
+  // ---- PersonaWriter ----
+
+  async upsertProjectPersona(teamId: string, projectId: string, p: { id: string; name: string; summary: string }): Promise<void> {
+    await this.db
+      .insert(settingsItems)
+      .values({ id: p.id, teamId, projectId, kind: 'personas', name: p.name, description: p.summary, detail: 'From authenticity' })
+      .onConflictDoUpdate({ target: settingsItems.id, set: { name: p.name, description: p.summary }, setWhere: and(eq(settingsItems.teamId, teamId), eq(settingsItems.projectId, projectId)) });
   }
 
   async setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItemDto> {

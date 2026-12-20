@@ -1,10 +1,10 @@
 import { MockLanguageModelV4 } from 'ai/test';
-import { check, patch, plan, qaPass, reviewOk } from './scripted-model.js';
+import { check, patch, plan, qaPass, reviewOk, triageSmall } from './scripted-model.js';
 
 // A scripted model for the tool-using agents. Each model call answers one step of a loop: a tool call, or the final structured answer.
 // The step is the number of tool results already in the prompt, so the script is a plain function of (role, call, step).
 
-export type SbRole = 'architect' | 'check' | 'dev' | 'qa' | 'review';
+export type SbRole = 'architect' | 'check' | 'dev' | 'qa' | 'review' | 'triage';
 export type SbStep = { tool: string; input: object } | { final: object };
 export type SbScript = (c: { role: SbRole; call: number; step: number; prompt: string; tools: boolean; signal: AbortSignal | undefined }) => SbStep | Promise<SbStep>;
 
@@ -16,7 +16,7 @@ function roleOf(prompt: readonly { role: string; content: unknown }[]): SbRole {
     .map((m) => String(m.content))
     .join('\n');
   if (system.includes('You check a plan against a persona')) return 'check';
-  for (const [role, name] of [['architect', 'Architect'], ['dev', 'Dev'], ['qa', 'QA'], ['review', 'Review']] as const) if (system.includes(`Role: ${name}.`)) return role;
+  for (const [role, name] of [['architect', 'Architect'], ['dev', 'Dev'], ['qa', 'QA'], ['review', 'Review'], ['triage', 'Triage']] as const) if (system.includes(`Role: ${name}.`)) return role;
   throw new Error('unknown role in mock prompt');
 }
 
@@ -30,6 +30,8 @@ export const sandboxHappy: SbScript = ({ role, step, tools }) => {
       return { final: plan };
     case 'check':
       return { final: check };
+    case 'triage':
+      return { final: triageSmall };
     case 'dev':
       if (!tools) return { final: patch }; // the text-only fallback asks for a proposal, with no tools
       return step === 0 ? { tool: 'write_file', input: { path: 'src/sum.js', content: 'exports.sum = (a, b) => a + b + 0;\n' } } : { final: devSummary };
@@ -42,7 +44,7 @@ export const sandboxHappy: SbScript = ({ role, step, tools }) => {
 };
 
 export function sandboxModel(getScript: () => SbScript) {
-  const calls: Record<SbRole, number> = { architect: 0, check: 0, dev: 0, qa: 0, review: 0 };
+  const calls: Record<SbRole, number> = { architect: 0, check: 0, dev: 0, qa: 0, review: 0, triage: 0 };
   const prompts: { role: SbRole; text: string }[] = [];
   let n = 0;
   const model = new MockLanguageModelV4({

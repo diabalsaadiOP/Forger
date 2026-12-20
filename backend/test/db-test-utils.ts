@@ -99,11 +99,19 @@ export type TestGraph = {
   cleanup: () => Promise<void>;
 };
 
-/** Creates a tag for this test run and a `Neo4jService` wired to Aura. Always call `cleanup()` in afterAll. */
+/**
+ * Creates a tag for this test run and a `Neo4jService` wired to Aura. Always call `cleanup()` in afterAll.
+ * With `FORGER_TEST_GRAPH=off` (when Aura is unreachable) the graph is a no-op: reads return nothing and writes vanish, so only the specs
+ * that assert graph contents fail. Never use it to claim the graph works.
+ */
 export function createTestGraph(service: string): TestGraph {
   const env = loadTestEnv();
   const testRun = `${service}-${randomSuffix()}`;
   const teamId = `test-${testRun}`;
+  if (process.env.FORGER_TEST_GRAPH === 'off') {
+    const off = { read: async () => [], write: async () => undefined, onModuleDestroy: async () => undefined } as unknown as Neo4jService;
+    return { testRun, teamId, graph: off, cleanup: async () => undefined };
+  }
   const graph = new Neo4jService(new ConfigService<Env, true>(env));
   const cleanup = async () => {
     const cypher = 'MATCH (n {testRun: $testRun}) DETACH DELETE n';

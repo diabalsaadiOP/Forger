@@ -67,6 +67,7 @@ export const reviewSchema = z.object({
   verdict: z.enum(['approve', 'changes']),
   headline: short(160),
   notes: z.array(short(300)).max(6),
+  foundationCheck: z.object({ verdict: z.enum(['pass', 'drift', 'profile_change']), note: short(300) }).optional(),
 });
 export type ReviewOutput = z.infer<typeof reviewSchema>;
 

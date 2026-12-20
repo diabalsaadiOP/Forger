@@ -1,11 +1,13 @@
 import { ConflictException } from '@nestjs/common';
-import type { RunStage, RunStatus } from './runs.types.js';
+import type { RunArtifacts, RunStage, RunStatus } from './runs.types.js';
 
 export type RunTransition = {
   status: RunStatus;
   stage: string;
   stages: RunStage[];
   notice: string | null;
+  /** Set by the foundation gates, which also change the run's stored state. */
+  artifacts?: RunArtifacts;
 };
 type Current = { status: RunStatus; stages: RunStage[] };
 
