@@ -50,6 +50,18 @@ describe("mock run state machine", () => {
     }
   });
 
+  it("approving the Authenticity document gives the project a persona", async () => {
+    const { personaFromAuthenticity, personaOf, personaRows, mockPersonasApi } = await import("./mock-personas");
+    expect(personaOf("persona-test", "")).toEqual({ id: "", name: "Not set yet" });
+    personaFromAuthenticity("persona-test", "Persona test");
+    expect(personaOf("persona-test", "")).toEqual({ id: "project-authenticity", name: "Persona test (from authenticity)" });
+    expect(personaRows("persona-test").find((r) => r.id === "project-authenticity")).toMatchObject({ scope: "project", detail: "From authenticity" });
+    await mockPersonasApi.removePersona("persona-test", "project-authenticity");
+    expect(personaOf("persona-test", "")).toEqual({ id: "", name: "Not set yet" });
+    await expect(mockPersonasApi.addPersona("persona-test", { name: "Enterprise SaaS", summary: "x", scope: "team" })).rejects.toThrow(/already exists/);
+    await expect(mockPersonasApi.updatePersona("persona-test", "nope", { name: "a", summary: "b" })).rejects.toThrow(/not found/);
+  });
+
   it("a project that already has documents needs no foundation work", async () => {
     const id = startMockRun({ id: "billing", name: "Billing service", repoUrl: "github.com/optimum/billing", personaName: "Fintech API" }, "Again");
     expect((await mockRunApi.getRun(id))!.foundation).toMatchObject({ kinds: [], step: "done" });

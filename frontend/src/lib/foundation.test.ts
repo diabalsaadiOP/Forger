@@ -10,9 +10,13 @@ const run = (status: RunDetail["status"], foundation?: FoundationState) => ({ st
 
 describe("foundationView", () => {
   it("maps gate and status to the panel", () => {
-    expect(foundationView(run("waiting", f({ gate: "answers", questions: [] })))).toEqual({ kind: "answers" });
+    expect(foundationView(run("waiting", f({ gate: "answers", questions: [{ id: "q1", text: "?", why: "." }] })))).toEqual({ kind: "answers" });
     expect(foundationView(run("waiting", f({ gate: "review", draft: { kind: "business", title: "T", content: "x" } })))).toEqual({ kind: "review" });
     expect(foundationView(run("running", f({ step: "business" })))).toEqual({ kind: "working" });
+  });
+  it("says so when a gate has nothing to show", () => {
+    expect(foundationView(run("waiting", f({ gate: "answers", questions: [] })))).toEqual({ kind: "empty" });
+    expect(foundationView(run("waiting", f({ gate: "review" })))).toEqual({ kind: "empty" });
   });
   it("shows nothing for older runs, the plan gate and a finished workflow", () => {
     expect(foundationView(run("waiting"))).toEqual({ kind: "none" });
@@ -55,13 +59,13 @@ describe("run polling and status for the new stages", () => {
 describe("authenticity helpers", () => {
   it("words for scores and the average", () => {
     expect([0, 1, 2].map(scoreWord)).toEqual(["Generic", "Assumed", "Evidenced"]);
-    expect(formatAverage(1.3125)).toBe("1.31 of 3");
+    expect(formatAverage(1.3125)).toBe("1.31 of 2");
   });
   it("tells what would lift a gate that does not pass", () => {
     const gate = authGate();
     expect(gate.passed).toBe(false);
     const advice = liftAdvice(gate);
-    expect(advice).toMatch(/rule 1/);
+    expect(advice).toMatch(/rule 2/);
     expect(advice).toContain(gate.failing[0]!.name);
     expect(liftAdvice({ ...gate, rules: [], failing: [] })).toBe("nothing is flagged");
   });

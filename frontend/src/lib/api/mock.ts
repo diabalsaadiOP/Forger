@@ -1,7 +1,8 @@
 import { mockDocsApi, removeMockDocs } from "./mock-docs";
+import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
 import { legacyReply } from "../chat-stream";
-import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
+import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -49,11 +50,6 @@ const runs = (): RunSummary[] => [
   { id: "run-139", projectId: "billing", projectName: "Billing service", request: "Export invoices as CSV", status: "done", stage: "Done", branch: "forger/run-139", startedAt: ago(DAY) },
 ];
 
-const personas: Persona[] = [
-  { id: "enterprise-saas", name: "Enterprise SaaS", summary: "Formal voice · NestJS conventions · Portal UI kit" },
-  { id: "forger-house", name: "Forger house style", summary: "Plain voice · Ponytail rules · Dark dev UI" },
-];
-
 const models: ModelOption[] = [
   { id: "claude-opus", label: "Claude Opus · Anthropic" },
   { id: "claude-sonnet", label: "Claude Sonnet · Anthropic" },
@@ -87,11 +83,7 @@ const seedSettings = (): Record<SettingsTab, SettingItem[]> => ({
     p("figma", "figma", "Design files for the portal", "HTTP", true),
     p("github-project", "github", "Client portal repo only, narrower token", "HTTP", true),
   ],
-  personas: [
-    t("enterprise-saas", "Enterprise SaaS", "Formal voice · NestJS conventions · Portal UI kit", "Formal"),
-    t("forger-house", "Forger house style", "Plain voice · Ponytail rules · Dark dev UI", "Plain"),
-    p("portal-voice", "Portal support", "Friendly voice for client-facing copy", "Friendly"),
-  ],
+  personas: [], // served by mock-personas.ts
   roles: [
     t("architect", "Architect", "Plans the change; you approve before code", "Claude Opus"),
     t("dev", "Dev", "Writes the change on a branch", "Claude Sonnet"),
@@ -116,7 +108,7 @@ const settingsOf = (projectId: string) => {
 const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
 // shortcut: the repo-token flag lives in memory (the mock never stores the token itself), the real backend persists it encrypted
 const withToken = new Set<string>();
-const withFlag = (p: Project): Project => ({ ...p, repoTokenSet: withToken.has(p.id) });
+const withFlag = (p: Project): Project => ({ ...p, persona: personaOf(p.id, p.persona.id), repoTokenSet: withToken.has(p.id) });
 // shortcut: created and deleted projects live in memory per server process, a restart resets them; the real backend persists them
 const created: Project[] = [];
 const removed = new Set<string>();
@@ -135,11 +127,11 @@ export const mockApi: ForgerApi = {
   async createProject({ name, repoUrl, personaId }) {
     const id = slugify(name);
     if (id === "new") throw new Error('"new" is reserved. Choose another project name.');
-    const persona = personas.find((x) => x.id === (personaId ?? personas[0]!.id));
-    if (!persona) throw new Error("Choose one of the team personas.");
+    if (personaId && !teamPersonas().some((x) => x.id === personaId)) throw new Error("Choose one of the team personas.");
     if (allProjects().some((p) => p.id === id)) throw new Error(`A project named "${name}" already exists.`);
-    const project: Project = { id, name, repoUrl, persona: { id: persona.id, name: persona.name }, skillCount: 0, mcpCount: 0, status: "idle" };
+    const project: Project = { id, name, repoUrl, persona: { id: "", name: "Not set yet" }, skillCount: 0, mcpCount: 0, status: "idle" };
     created.push(project);
+    choosePersona(id, personaId ?? "");
     return withFlag(project);
   },
   async deleteProject(projectId) {
@@ -151,9 +143,10 @@ export const mockApi: ForgerApi = {
     settingsByProject.delete(projectId);
     removeMockRuns(projectId);
     removeMockDocs(projectId);
+    removeMockPersonas(projectId);
   },
   async listPersonas() {
-    return structuredClone(personas);
+    return teamPersonas();
   },
   async getProject(projectId) {
     return findProject(projectId) ?? null;
@@ -170,7 +163,7 @@ export const mockApi: ForgerApi = {
       baseBranch: "main",
       nextBranch: "forger/run-143",
       // the project's own persona first, so it is the default
-      personas: [...personas].sort((a, b) => Number(b.id === project.persona.id) - Number(a.id === project.persona.id)),
+      personas: projectPersonas(project.id).sort((a, b) => Number(b.id === project.persona.id) - Number(a.id === project.persona.id)),
       roles,
       tools: { skills: { total: project.skillCount, team: project.skillCount - 5, project: 5 }, mcpServers: ["github", "postgres", "figma"].slice(0, project.mcpCount), needsApproval: ["postgres.execute"] },
       similarRuns: [
@@ -182,10 +175,11 @@ export const mockApi: ForgerApi = {
   async startRun(projectId, input) {
     const project = findProject(projectId);
     if (!project) throw new Error("Project not found.");
-    return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName: project.persona.name }, input.request) };
+    return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName: input.personaId ? (projectPersonas(project.id).find((x) => x.id === input.personaId)?.name ?? project.persona.name) : project.persona.name }, input.request) };
   },
   ...mockRunApi,
   ...mockDocsApi,
+  ...mockPersonasApi,
   async getChat(projectId) {
     const project = findProject(projectId);
     if (!project) return null;
@@ -221,7 +215,7 @@ export const mockApi: ForgerApi = {
     } satisfies WorkspaceChatThread;
   },
   async listSettings(projectId, tab) {
-    return structuredClone(settingsOf(projectId)[tab]);
+    return tab === "personas" ? personaRows(projectId) : structuredClone(settingsOf(projectId)[tab]);
   },
   async addSkill(projectId, { gitUrl, scope }) {
     const name = gitUrl.replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");

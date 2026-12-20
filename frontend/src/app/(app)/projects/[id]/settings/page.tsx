@@ -8,6 +8,7 @@ import { parseTab, resolveOverrides, SETTINGS_TABS } from "@/lib/settings";
 import { AddSkillForm } from "./add-skill-form";
 import { DangerZone } from "./danger-zone";
 import { RepoTokenForm } from "./repo-token-form";
+import { AddPersonaForm, PersonasTable } from "./personas";
 import { SettingsTable } from "./settings-table";
 
 async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]/settings">, "params" | "searchParams">) {
@@ -62,6 +63,14 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
             <AddSkillForm projectId={id} />
           </Panel>
         )}
+        {tab === "personas" && (
+          <Panel as="section" aria-labelledby="add-persona" className="flex flex-col gap-3 px-5 py-[18px]">
+            <h2 id="add-persona" className="m-0 text-[15px] font-semibold">
+              Add persona
+            </h2>
+            <AddPersonaForm projectId={id} />
+          </Panel>
+        )}
         <Panel as="section" padded={false} aria-labelledby="list">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-5 py-3.5">
             <h2 id="list" className="m-0 text-[15px] font-semibold">
@@ -71,7 +80,7 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
               {tab === "skills" ? "Agents see names and descriptions; full skills load on demand" : "Team items apply here unless a project item has the same name"}
             </span>
           </div>
-          <SettingsTable projectId={id} tab={tab} itemLabel={meta.itemLabel} detailLabel={meta.detailLabel} items={items} />
+          {tab === "personas" ? <PersonasTable projectId={id} items={items} /> : <SettingsTable projectId={id} tab={tab} itemLabel={meta.itemLabel} detailLabel={meta.detailLabel} items={items} />}
         </Panel>
       </div>
 

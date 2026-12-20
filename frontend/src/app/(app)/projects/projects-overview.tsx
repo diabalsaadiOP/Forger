@@ -8,6 +8,7 @@ import { Chip } from "@/components/ui/chip";
 import { Panel } from "@/components/ui/panel";
 import type { Project } from "@/lib/api/types";
 import { projectBadge, timeAgo } from "@/lib/format";
+import { personaLabel } from "@/lib/persona-input";
 import { ProjectsHeader } from "./projects-header";
 
 function NewProjectButton() {
@@ -78,7 +79,7 @@ export function ProjectsOverview({ projects, now }: { projects: Project[]; now: 
                 </div>
                 <span className="font-mono text-[12.5px] text-muted">{p.repoUrl}</span>
                 <div className="flex flex-wrap gap-1.5">
-                  <Chip>Persona · {p.persona.name}</Chip>
+                  <Chip>Persona · {personaLabel(p.persona)}</Chip>
                   <Chip>{p.skillCount} skills</Chip>
                   <Chip>{p.mcpCount} MCP</Chip>
                 </div>

@@ -72,7 +72,8 @@ describe("parseCreateProject", () => {
   });
   it("reports every failing field at once", () => {
     const r = parseCreateProject({ name: "", repoUrl: "nope", personaId: "" });
-    expect(r).toMatchObject({ ok: false, errors: { name: expect.any(String), repoUrl: expect.any(String), personaId: expect.any(String) } });
+    expect(r).toMatchObject({ ok: false, errors: { name: expect.any(String), repoUrl: expect.any(String), } });
+    expect(r).not.toMatchObject({ errors: { personaId: expect.anything() } });
   });
   it("refuses the reserved name in any case", () => {
     for (const name of ["new", "New", " NEW "]) expect(parseCreateProject({ ...ok, name })).toMatchObject({ ok: false, errors: { name: expect.stringContaining("reserved") } });

@@ -8,7 +8,7 @@ export type Project = {
   id: string;
   name: string;
   repoUrl: string;
-  persona: { id: string; name: string };
+  persona: { id: string; name: string }; // id "" and name "Not set yet" when the project has no persona
   skillCount: number;
   mcpCount: number;
   status: "idle" | "running" | "waiting";
@@ -59,7 +59,7 @@ export type RunSetup = {
   similarRuns: { project: string; title: string; ref?: string }[];
 };
 
-export type StartRunInput = { request: string; personaId: string; models: Record<RunRole, string> };
+export type StartRunInput = { request: string; personaId?: string; /* omitted: the project's persona, or none */ models: Record<RunRole, string> };
 
 export type RunStage = {
   label: string;
@@ -216,6 +216,8 @@ export type SettingItem = {
 };
 
 export type CreateProjectInput = { name: string; repoUrl: string; personaId?: string };
+export type PersonaInput = { name: string; summary: string };
+export type AddPersonaInput = PersonaInput & { scope: Scope };
 export type AddSkillInput = { gitUrl: string; scope: Scope };
 
 /** Tokens the models used. Counted per successful model call, so a failed call is not in them: a floor, not a bill. */
@@ -257,6 +259,11 @@ export interface ForgerApi {
   getWorkspaceChat(): Promise<WorkspaceChatThread>;
   listSettings(projectId: string, tab: SettingsTab): Promise<SettingItem[]>;
   addSkill(projectId: string, input: AddSkillInput): Promise<SettingItem>;
+  /** `description` of the returned row holds the summary. */
+  addPersona(projectId: string, input: AddPersonaInput): Promise<SettingItem>;
+  updatePersona(projectId: string, personaId: string, input: PersonaInput): Promise<SettingItem>;
+  /** A project that used it simply has no persona afterwards. */
+  removePersona(projectId: string, personaId: string): Promise<void>;
   setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItem>;
   setRepoToken(projectId: string, token: string): Promise<{ repoTokenSet: true }>;
   clearRepoToken(projectId: string): Promise<{ repoTokenSet: false }>;

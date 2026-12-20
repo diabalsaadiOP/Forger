@@ -6,6 +6,7 @@ import { AssistantMessage, Composer, MessageLog, selectClass, UserMessage } from
 import { MAX_MESSAGE, useChatSession } from "@/components/chat/use-chat-session";
 import type { ChatThread, RunRole } from "@/lib/api/types";
 import { cannedReply } from "@/lib/chat-stream";
+import { personaLabel } from "@/lib/persona-input";
 import { stashRunRequest } from "@/lib/run-handoff";
 
 export function Chat({ thread, live }: { thread: ChatThread; live?: { apiUrl: string } }) {
@@ -49,7 +50,7 @@ export function Chat({ thread, live }: { thread: ChatThread; live?: { apiUrl: st
               ))}
             </select>
           </label>
-          <span className="flex items-center rounded-[7px] border border-border2 px-2.5 text-[12.5px] text-text3">Persona · {thread.project.persona.name}</span>
+          <span className="flex items-center rounded-[7px] border border-border2 px-2.5 text-[12.5px] text-text3">Persona · {personaLabel(thread.project.persona)}</span>
         </div>
       </header>
 

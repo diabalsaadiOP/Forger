@@ -42,8 +42,8 @@ export function parseGithubRepo(raw: string): Parsed<string> {
 /** Delete confirmation: the typed text must be the project's exact name (no trimming, no case folding). */
 export const confirmationMatches = (typed: string, name: string) => name.length > 0 && typed === name;
 
-export type ProjectInput = { name: string; repoUrl: string; personaId: string };
-export type FieldErrors = { name?: string; repoUrl?: string; personaId?: string; documents?: string };
+export type ProjectInput = { name: string; repoUrl: string; personaId?: string }; // no persona: Forger writes one from the Authenticity document
+export type FieldErrors = { name?: string; repoUrl?: string; documents?: string };
 
 /** Validates the whole form; every failing field gets its message so they can all be shown inline. */
 export function parseCreateProject(raw: { name: string; repoUrl: string; personaId: string }): { ok: true; value: ProjectInput } | { ok: false; errors: FieldErrors } {
@@ -54,7 +54,6 @@ export function parseCreateProject(raw: { name: string; repoUrl: string; persona
   if (!name.ok) errors.name = name.error;
   else if (name.value.toLowerCase() === "new") errors.name = '"new" is reserved. Choose another project name.';
   if (!repo.ok) errors.repoUrl = repo.error;
-  if (!personaId) errors.personaId = "Choose a persona.";
-  if (name.ok && repo.ok && !errors.name && !errors.personaId) return { ok: true, value: { name: name.value, repoUrl: repo.value, personaId } };
+  if (name.ok && repo.ok && !errors.name) return { ok: true, value: { name: name.value, repoUrl: repo.value, ...(personaId ? { personaId } : {}) } };
   return { ok: false, errors };
 }

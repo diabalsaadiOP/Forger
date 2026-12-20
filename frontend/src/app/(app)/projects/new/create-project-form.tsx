@@ -88,15 +88,18 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
         </label>
 
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          Persona
-          <select name="personaId" defaultValue={values?.personaId || personas[0]?.id} aria-invalid={errors.personaId ? true : undefined} aria-describedby={errors.personaId ? "persona-error" : undefined} className={field}>
+          Persona (optional)
+          <select name="personaId" defaultValue={values?.personaId ?? ""} aria-describedby="persona-help" className={field}>
+            <option value="">None yet: Forger writes it from your Authenticity document</option>
             {personas.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
-          <FieldError id="persona-error" message={errors.personaId} />
+          <span id="persona-help" className="text-[12.5px]">
+            The voice and rules every agent follows. You can add or change personas in project settings.
+          </span>
         </label>
 
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
