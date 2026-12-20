@@ -339,6 +339,25 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
     });
 
+    it('the interview-based persona choice interviews and rewrites Authenticity and the persona, whatever triage says', async () => {
+      const res = await http().post('/api/projects/client-portal/runs').send({ ...body, personaId: 'interview' }).expect(201); // approved documents exist: a plain run would skip all this
+      const id = res.body.runId as string;
+      const asking = await atGate(id, 'answers');
+      expect(asking.personaName).toBe('Interview-based');
+      expect(asking.foundation).toMatchObject({ interview: true, kinds: ['authenticity'], step: 'interview' });
+      expect(asking.foundation.reason).toContain('interview-based persona');
+      expect(mock.calls.triage).toBe(0);
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'Front-desk staff' }] }).expect(200);
+      const draft = await atGate(id, 'review');
+      expect(draft.foundation.draft.kind).toBe('authenticity');
+      await act(id, 'approve').expect(200);
+      expect((await db.select().from(projectsSchema.projects).where(eq(projectsSchema.projects.id, 'client-portal')))[0]!.personaId).toBe('client-portal-persona-from-authenticity');
+      await waitFor(id, 'waiting'); // the plan gate
+      const docs = (await http().get('/api/projects/client-portal/documents').expect(200)).body;
+      expect(docs.find((d: { kind: string }) => d.kind === 'authenticity').version).toBeGreaterThanOrEqual(2);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
     it('a small change skips the workflow, and a failing triage never blocks a run', async () => {
       const small = await toGate(); // happy triage: small
       expect((await get(small)).foundation).toMatchObject({ kinds: [], step: 'done' });

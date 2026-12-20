@@ -126,3 +126,6 @@ export const PROJECT_PERSONA = Symbol('PROJECT_PERSONA');
 export interface ProjectPersonaSetter {
   setPersona(teamId: string, projectId: string, personaId: string): Promise<void>;
 }
+
+/** A persona choice that is not a stored persona: "interview me and write it". Valid wherever a persona is chosen (new project, new run). */
+export const INTERVIEW_PERSONA = 'interview';

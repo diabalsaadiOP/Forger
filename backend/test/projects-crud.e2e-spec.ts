@@ -187,6 +187,11 @@ describe('Projects create and delete (e2e)', () => {
       expect(lone.body.id).toBe('project');
     });
 
+    it('the interview-based persona choice creates a project with no persona yet', async () => {
+      const res = await http().post('/api/projects').send({ name: 'Interview Persona', repoUrl: 'github.com/a/b', personaId: 'interview' }).expect(201);
+      expect(res.body.persona).toEqual({ id: '', name: 'Not set yet' });
+    });
+
     it('409 for a duplicate name, and for two names with the same slug; no row is added', async () => {
       await http().post('/api/projects').send({ name: 'Dup Name', repoUrl: 'github.com/a/b' }).expect(201);
       const again = await http().post('/api/projects').send({ name: 'Dup Name', repoUrl: 'github.com/a/c' }).expect(409);

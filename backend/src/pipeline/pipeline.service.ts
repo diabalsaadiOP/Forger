@@ -289,7 +289,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         const have = new Set(all.filter((d) => d.kind !== 'upload').map((d) => d.kind as FoundationKind));
         const firstRun = have.size === 0;
         let triage: Triage | null = null;
-        if (!firstRun) {
+        const interviewPersona = art0.interviewPersona === true;
+        if (!firstRun && !interviewPersona) {
           label = 'Triage';
           try {
             const heads = all.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind as FoundationKind, head: d.content.slice(0, 1500) }));
@@ -299,8 +300,10 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             this.logger.warn(`Foundation triage failed for ${row.id}, no foundation changes: ${error instanceof Error ? error.message : String(error)}`); // a failed triage never blocks a run
           }
         }
-        const { kinds, interview } = chooseKinds(have, triage);
-        const reason = firstRun
+        const { kinds, interview } = chooseKinds(have, triage, interviewPersona);
+        const reason = interviewPersona && !firstRun
+          ? 'You chose the interview-based persona: Forger interviews you and rewrites the Authenticity document and the persona from your answers.'
+          : firstRun
           ? 'First run of this project: the interview, business, authenticity and design are written and approved first.'
           : kinds.length
             ? `${triage ? `${triage.complexity} change: ${triage.reason}` : 'Some documents are missing.'} Refreshing: ${kinds.map((k) => KIND_LABEL[k]).join(', ')}.`

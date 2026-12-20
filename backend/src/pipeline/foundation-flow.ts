@@ -37,12 +37,13 @@ export const PASS_AVERAGE = 1.5;
 export const CRITICAL = [1, 3, 6, 12];
 
 /** Complexity of a change decides which stages run again. A project with no foundation always runs all three. */
-export function chooseKinds(have: Set<FoundationKind>, triage: { refresh: FoundationKind[] } | null): { kinds: FoundationKind[]; interview: boolean } {
+export function chooseKinds(have: Set<FoundationKind>, triage: { refresh: FoundationKind[] } | null, interviewPersona = false): { kinds: FoundationKind[]; interview: boolean } {
   const missing = FOUNDATION_KINDS.filter((k) => !have.has(k));
   if (missing.length === FOUNDATION_KINDS.length) return { kinds: [...FOUNDATION_KINDS], interview: true }; // the first run of a project
-  const wanted = new Set<FoundationKind>([...missing, ...(triage?.refresh ?? [])]);
+  // the interview-based persona choice always interviews and rewrites the Authenticity document, which the persona comes from
+  const wanted = new Set<FoundationKind>([...missing, ...(triage?.refresh ?? []), ...(interviewPersona ? (['authenticity'] as const) : [])]);
   const kinds = FOUNDATION_KINDS.filter((k) => wanted.has(k));
-  return { kinds, interview: false };
+  return { kinds, interview: interviewPersona };
 }
 
 export const foundationStages = (kinds: FoundationKind[], interview: boolean): RunStage[] => {

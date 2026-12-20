@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, inArray } from 'drizzle-orm';
-import { PROJECT_VIEW, SETTINGS_READER, type ProjectView, type ProjectViewReader, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, PROJECT_VIEW, SETTINGS_READER, type ProjectView, type ProjectViewReader, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { conversations } from '../chat/chat.schema.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
@@ -43,7 +43,7 @@ export class ProjectLifecycleService {
     if (id === RESERVED_SLUG) throw new BadRequestException(`"${RESERVED_SLUG}" is reserved. Choose another project name.`);
     const personas = await this.teamPersonas(teamId);
     // no default persona: a project without one gets its own when its Authenticity document is approved ('' = none yet)
-    const personaId = input.personaId ?? '';
+    const personaId = input.personaId === INTERVIEW_PERSONA ? '' : (input.personaId ?? ''); // interview-based: the first run writes it
     if (personaId && !personas.some((p) => p.id === personaId)) throw new BadRequestException('Choose one of the team personas, or none.');
     // the primary key (team, id) decides a race between two creates of the same slug
     const inserted = await this.db

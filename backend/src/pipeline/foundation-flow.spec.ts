@@ -81,6 +81,9 @@ describe('chooseKinds', () => {
     expect(chooseKinds(have, { refresh: ['design', 'business'] })).toEqual({ kinds: ['business', 'design'], interview: false });
     expect(chooseKinds(new Set(['business'] as const), { refresh: [] }).kinds).toEqual(['authenticity', 'design']);
     expect(chooseKinds(have, null).kinds).toEqual([]); // a failed triage never blocks a run
+    // the interview-based persona choice always interviews and rewrites Authenticity, even for a small change
+    expect(chooseKinds(have, { refresh: [] }, true)).toEqual({ kinds: ['authenticity'], interview: true });
+    expect(chooseKinds(have, { refresh: ['design'] }, true)).toEqual({ kinds: ['authenticity', 'design'], interview: true });
   });
 });
 

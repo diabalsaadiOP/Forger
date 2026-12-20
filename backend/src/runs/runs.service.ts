@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { PERSONA_WRITER, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, PERSONA_WRITER, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -107,8 +107,9 @@ export class RunsService {
     const project = await this.requireProject(projectId);
     const [personas, roles] = await Promise.all([this.settings.personas(this.teamId, projectId), this.settings.roleSetups(this.teamId, projectId)]);
     // the chosen persona, else the project's own; a project may have none yet (agents then run without persona rules)
-    if (input.personaId && !personas.some((p) => p.id === input.personaId)) throw new BadRequestException(`Unknown persona "${input.personaId}" for this project.`);
-    const persona = personas.find((p) => p.id === (input.personaId ?? project.personaId));
+    const interviewPersona = input.personaId === INTERVIEW_PERSONA;
+    if (!interviewPersona && input.personaId && !personas.some((p) => p.id === input.personaId)) throw new BadRequestException(`Unknown persona "${input.personaId}" for this project.`);
+    const persona = interviewPersona ? undefined : personas.find((p) => p.id === (input.personaId ?? project.personaId));
     for (const setup of roles) {
       const chosen = input.models[setup.role];
       if (!setup.models.some((m) => m.id === chosen)) throw new BadRequestException(`Unknown model "${chosen}" for the ${setup.role} role.`);
@@ -135,13 +136,14 @@ export class RunsService {
         status: 'running',
         stage: 'Architect',
         branch: `forger/${id}`,
-        personaName: persona?.name ?? 'No persona yet',
+        personaName: interviewPersona ? 'Interview-based' : (persona?.name ?? 'No persona yet'),
         startedBy: this.current.user.name,
         startedAt: new Date(),
         stages: startStages(),
         models: input.models,
         artifacts: {
           ...(persona ? { personaId: persona.id } : {}),
+          ...(interviewPersona ? { interviewPersona: true } : {}),
           workMs: 0,
           senders: [],
           graphSaved: [],

@@ -121,6 +121,8 @@ export type FoundationState = {
 /** Stage outputs kept on the run (model output, bounded by the pipeline schemas). Seeded runs have none. */
 export type RunArtifacts = {
   personaId?: string;
+  /** The run was started with the interview-based persona choice: it interviews the founder and rewrites the Authenticity document and persona, whatever triage says. */
+  interviewPersona?: boolean;
   plan?: PlanOutput;
   patch?: DevOutput;
   qa?: QaOutput;
