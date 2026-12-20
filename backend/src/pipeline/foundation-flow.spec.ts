@@ -52,6 +52,18 @@ describe('checkGate (OP pass rules 1 to 4)', () => {
     expect(g.rules.find((r) => r.n === 4)!.ok).toBe(false);
   });
 
+  it('rule 2 is three quarters of the maximum: 1.5 of 2 passes, a little under does not', () => {
+    // 8 dimensions at 2 and 8 at 1 average 1.5 (critical four evidenced)
+    const half = all(2).map((d) => (d.id % 2 === 0 && !CRITICAL.includes(d.id) ? { ...d, score: 1, evidence: '' } : d));
+    const g = checkGate(half, true);
+    expect(g.rules.find((r) => r.n === 2)!.text).toContain('1.5 of 2');
+    expect(g.average).toBeGreaterThanOrEqual(1.5);
+    expect(g.rules.find((r) => r.n === 2)!.ok).toBe(true);
+    const lower = checkGate(all(2).map((d) => (d.id > 4 ? { ...d, score: 1, evidence: '' } : d)), true);
+    expect(lower.average).toBeLessThan(1.5);
+    expect(lower.rules.find((r) => r.n === 2)!.ok).toBe(false);
+  });
+
   it('lists the weakest first', () => {
     const g = checkGate(all(2).map((d) => (d.id === 6 ? { ...d, score: 0 } : d.id === 1 ? { ...d, score: 1, evidence: '' } : d)), true);
     expect(g.failing.map((f) => f.id)).toEqual([6, 1]);
@@ -140,6 +152,13 @@ describe('personaFromAuthenticity', () => {
     expect(p.summary).toContain('Voice and look: Calm, paper-like. Signature: the room-key motif.');
     expect(p.summary).toContain('Always: Right to left layout; Dates as dd/mm/yyyy; Ask consent before storing a passport.');
     expect(p.summary).toContain('Never: Latin-only forms; Log passport numbers.');
+    expect(p.summary.length).toBeLessThanOrEqual(1400);
+  });
+
+  it('cuts a long brief at a word and ends the sentence, so the rules do not run into it', () => {
+    const long = renderAuthenticity([{ id: 1, summary: 's', always: ['Be fast'], never: ['Be slow'] }], checkGate(all(2), true), `${'word '.repeat(200)}tail`, []);
+    const p = personaFromAuthenticity('X', long)!;
+    expect(p.summary).toMatch(/Voice and look: (word )+word… Always: Be fast\. Never: Be slow\.$/);
     expect(p.summary.length).toBeLessThanOrEqual(1400);
   });
 

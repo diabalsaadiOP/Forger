@@ -29,6 +29,10 @@ export const DIMENSIONS = [
   { id: 15, name: 'Voice & Tone', lens: 'Presence' },
   { id: 16, name: 'Content & Imagery', lens: 'Presence' },
 ] as const;
+/** Scores run 0 to 2 here: a model reading files cannot establish 3 (validated with real users). */
+export const MAX_SCORE = 2;
+/** OP asks an average of 2.0 on its 0 to 3 scale. On this 0 to 2 scale the same three quarters of the maximum is 1.5. */
+export const PASS_AVERAGE = 1.5;
 /** Audience, Culture & Values, Language & Script, Trust & Compliance: each must be evidenced for a pass. */
 export const CRITICAL = [1, 3, 6, 12];
 
@@ -83,7 +87,7 @@ export function checkGate(input: ScoredDimension[], genericResolved: boolean): A
   const weakCritical = dimensions.filter((d) => CRITICAL.includes(d.id) && d.score < 2);
   const rules = [
     { n: 1, text: 'No dimension is scored 0', ok: zero.length === 0 },
-    { n: 2, text: 'The average of all 16 is at least 2.0', ok: average >= 2 },
+    { n: 2, text: `The average of all 16 is at least ${PASS_AVERAGE} of ${MAX_SCORE}`, ok: average >= PASS_AVERAGE },
     { n: 3, text: 'Audience, Culture & Values, Language & Script and Trust & Compliance are each at least 2', ok: weakCritical.length === 0 },
     { n: 4, text: 'The generic test is resolved: nothing is the same as what a generic AI would produce, unless justified', ok: genericResolved },
   ];
@@ -137,7 +141,7 @@ export function renderAuthenticity(dims: AuthenticityDimensionDoc[], gate: AuthG
   });
   return [
     '# Authenticity profile',
-    `Status: ${gate.passed ? 'passes rules 1 to 4' : 'does not pass yet'} · average ${gate.average.toFixed(2)} of 3`,
+    `Status: ${gate.passed ? 'passes rules 1 to 4' : 'does not pass yet'} · average ${gate.average.toFixed(2)} of ${MAX_SCORE}`,
     '',
     '## Rules for builders',
     ...(rules.length ? rules : ['- (none recorded)']),
@@ -146,7 +150,7 @@ export function renderAuthenticity(dims: AuthenticityDimensionDoc[], gate: AuthG
     designBrief.trim() || '(none)',
     '',
     '## Profile and scores',
-    '0 generic, 1 assumed, 2 evidenced. A score of 3 (validated with real users) is never claimed automatically.',
+    '0 generic, 1 assumed, 2 evidenced (a source is named). 3, validated with real users, is never claimed automatically, so the scale here ends at 2.',
     '',
     '| # | Lens | Dimension | Score | What is true | Evidence |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -176,8 +180,11 @@ export function personaFromAuthenticity(projectName: string, content: string): {
   const always = bullets(rules, 'ALWAYS', 5);
   const never = bullets(rules, 'NEVER', 5);
   if (!brief && !always.length && !never.length) return undefined;
+  // cut at a word, and end the sentence, so the next part does not run into it
+  const cut = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n).replace(/\s+\S*$/, '')}…`);
+  const sentence = (t: string) => (/[.!?…]$/.test(t) ? t : `${t}.`);
   const summary = [
-    brief && brief !== '(none)' ? `Voice and look: ${brief.slice(0, 500)}` : '',
+    brief && brief !== '(none)' ? `Voice and look: ${sentence(cut(brief, 500))}` : '',
     always.length ? `Always: ${always.join('; ')}.` : '',
     never.length ? `Never: ${never.join('; ')}.` : '',
   ]
