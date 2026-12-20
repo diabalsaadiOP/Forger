@@ -188,7 +188,7 @@ function need(runId: string, allowed: RunDetail["status"][]): RunDetail {
 }
 
 /** Starts a run for a project: the mock keeps one slot, `run-143`, and it belongs to the project that started it. */
-export function startMockRun(project: { id: string; name: string; repoUrl: string; personaName: string }, request: string): string {
+export function startMockRun(project: { id: string; name: string; repoUrl: string; personaName: string }, request: string, interview = false): string {
   // shortcut: one fake id for every started run, no plan until the Architect agent exists (M5); the real POST /projects/:id/runs allocates ids
   const run = base({
     id: "run-143",
@@ -204,7 +204,11 @@ export function startMockRun(project: { id: string; name: string; repoUrl: strin
   });
   due.delete(run.id);
   // A project without documents gets the whole first-run workflow; one that has them needs nothing (the triage said so).
-  if (hasFoundation(project.id)) {
+  if (interview && hasFoundation(project.id)) {
+    // An interview-based persona interviews and rewrites Authenticity whatever the triage would say; approving it replaces the persona.
+    const f: FoundationState = { kinds: ["authenticity"], interview: true, reason: "You chose an interview-based persona, so Forger interviews you and rewrites the Authenticity document.", step: "interview", rounds: 1, gate: "answers", questions: QUESTIONS, qa: [], approved: [] };
+    Object.assign(run, { foundation: f, status: "waiting", stage: "Interview questions", stages: foundationStages(f) });
+  } else if (hasFoundation(project.id)) {
     run.foundation = { kinds: [], interview: false, reason: "The approved documents already cover this request.", step: "done", rounds: 0, qa: [], approved: [] };
   } else {
     const f: FoundationState = { kinds: ["business", "authenticity", "design"], interview: true, reason: "This is the project's first run, so Forger writes its foundation documents first.", step: "interview", rounds: 1, gate: "answers", questions: QUESTIONS, qa: [], approved: [] };

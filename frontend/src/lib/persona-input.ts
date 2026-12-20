@@ -15,5 +15,8 @@ export function parsePersona(raw: { name: string; summary: string }): { ok: true
   return errors.name || errors.summary ? { ok: false, errors } : { ok: true, value: { name, summary } };
 }
 
+/** The persona choice "Interview-based": Forger interviews the founder and writes the persona from the answers. */
+export const INTERVIEW_PERSONA = "interview";
+
 /** What a project shows for its persona: a project without one has id "" (the API calls it "Not set yet"). */
 export const personaLabel = (persona: { id?: string; name?: string }) => (!persona.id && persona.id !== undefined) || !persona.name || persona.name === "Not set yet" ? "No persona yet" : persona.name;

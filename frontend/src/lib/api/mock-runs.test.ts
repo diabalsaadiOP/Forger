@@ -62,6 +62,24 @@ describe("mock run state machine", () => {
     await expect(mockPersonasApi.updatePersona("persona-test", "nope", { name: "a", summary: "b" })).rejects.toThrow(/not found/);
   });
 
+  it("an interview-based run on a project with documents interviews and rewrites Authenticity, then replaces the persona", async () => {
+    vi.useFakeTimers();
+    try {
+      const { personaOf } = await import("./mock-personas");
+      const id = startMockRun({ id: "billing", name: "Billing service", repoUrl: "github.com/optimum/billing", personaName: "Interview-based" }, "Re-voice", true);
+      const run = (await mockRunApi.getRun(id))!;
+      expect(run).toMatchObject({ personaName: "Interview-based", stage: "Interview questions", foundation: { kinds: ["authenticity"] } });
+      await mockRunApi.answerRun(id, []);
+      vi.advanceTimersByTime(3000);
+      expect(await mockRunApi.getRun(id)).toMatchObject({ stage: "Authenticity review" });
+      await mockRunApi.approveRun(id);
+      expect(await mockRunApi.getRun(id)).toMatchObject({ stage: "Approval gate", foundation: { step: "done", approved: ["authenticity"] } });
+      expect(personaOf("billing", "fintech-api").name).toBe("Billing service (from authenticity)");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a project that already has documents needs no foundation work", async () => {
     const id = startMockRun({ id: "billing", name: "Billing service", repoUrl: "github.com/optimum/billing", personaName: "Fintech API" }, "Again");
     expect((await mockRunApi.getRun(id))!.foundation).toMatchObject({ kinds: [], step: "done" });

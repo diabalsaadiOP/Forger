@@ -1,4 +1,5 @@
 import { mockDocsApi, removeMockDocs } from "./mock-docs";
+import { INTERVIEW_PERSONA } from "../persona-input";
 import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
 import { legacyReply } from "../chat-stream";
@@ -127,11 +128,11 @@ export const mockApi: ForgerApi = {
   async createProject({ name, repoUrl, personaId }) {
     const id = slugify(name);
     if (id === "new") throw new Error('"new" is reserved. Choose another project name.');
-    if (personaId && !teamPersonas().some((x) => x.id === personaId)) throw new Error("Choose one of the team personas.");
+    if (personaId && personaId !== INTERVIEW_PERSONA && !teamPersonas().some((x) => x.id === personaId)) throw new Error("Choose one of the team personas.");
     if (allProjects().some((p) => p.id === id)) throw new Error(`A project named "${name}" already exists.`);
     const project: Project = { id, name, repoUrl, persona: { id: "", name: "Not set yet" }, skillCount: 0, mcpCount: 0, status: "idle" };
     created.push(project);
-    choosePersona(id, personaId ?? "");
+    choosePersona(id, personaId === INTERVIEW_PERSONA ? "" : (personaId ?? ""));
     return withFlag(project);
   },
   async deleteProject(projectId) {
@@ -175,7 +176,9 @@ export const mockApi: ForgerApi = {
   async startRun(projectId, input) {
     const project = findProject(projectId);
     if (!project) throw new Error("Project not found.");
-    return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName: input.personaId ? (projectPersonas(project.id).find((x) => x.id === input.personaId)?.name ?? project.persona.name) : project.persona.name }, input.request) };
+    const interview = input.personaId === INTERVIEW_PERSONA;
+    const personaName = interview ? "Interview-based" : input.personaId ? (projectPersonas(project.id).find((x) => x.id === input.personaId)?.name ?? project.persona.name) : project.persona.name;
+    return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName }, input.request, interview) };
   },
   ...mockRunApi,
   ...mockDocsApi,

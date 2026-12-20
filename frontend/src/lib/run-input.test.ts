@@ -30,6 +30,9 @@ describe("parseStartRun", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/model for every role/);
   });
+  it("sends the interview-based choice as personaId interview", () => {
+    expect(parseStartRun(form({ ...good, persona: "interview" }))).toMatchObject({ ok: true, personaId: "interview" });
+  });
   it("starts without a persona when none is chosen", () => {
     const r = parseStartRun(form({ ...good, persona: "" }));
     expect(r).toEqual({ ok: true, request: "Add dark mode", models: { architect: "a", dev: "b", qa: "c", review: "d" } });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCreateProject } from "./project-input";
-import { MAX_PERSONA_NAME, MAX_PERSONA_SUMMARY, parsePersona, personaLabel } from "./persona-input";
+import { INTERVIEW_PERSONA, MAX_PERSONA_NAME, MAX_PERSONA_SUMMARY, parsePersona, personaLabel } from "./persona-input";
 
 describe("parsePersona", () => {
   it("trims and accepts the limits", () => {
@@ -20,11 +20,12 @@ describe("personaLabel", () => {
     expect(personaLabel({ name: "No persona yet" })).toBe("No persona yet");
     expect(personaLabel({ id: "p1", name: "Fintech API" })).toBe("Fintech API");
     expect(personaLabel({ name: "Fintech API" })).toBe("Fintech API");
+    expect(personaLabel({ name: "Interview-based" })).toBe("Interview-based");
   });
 });
 
 describe("a project without a persona", () => {
-  it("is valid and sends no personaId", () => {
-    expect(parseCreateProject({ name: "Billing", repoUrl: "github.com/acme/billing", personaId: "" })).toEqual({ ok: true, value: { name: "Billing", repoUrl: "github.com/acme/billing" } });
+  it("is valid and never sends an empty personaId: it falls back to interview-based", () => {
+    expect(parseCreateProject({ name: "Billing", repoUrl: "github.com/acme/billing", personaId: "" })).toEqual({ ok: true, value: { name: "Billing", repoUrl: "github.com/acme/billing", personaId: INTERVIEW_PERSONA } });
   });
 });

@@ -6,6 +6,7 @@ import { useActionState } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 import type { Persona } from "@/lib/api/types";
+import { INTERVIEW_PERSONA } from "@/lib/persona-input";
 import { afterCreateHref, UPLOAD_ACCEPT, validateUpload } from "@/lib/documents";
 import { uploadDocumentAction } from "../[id]/foundation/actions";
 import { createProjectAction, type CreateProjectState } from "./actions";
@@ -88,9 +89,9 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
         </label>
 
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
-          Persona (optional)
-          <select name="personaId" defaultValue={values?.personaId ?? ""} aria-describedby="persona-help" className={field}>
-            <option value="">None yet: Forger writes it from your Authenticity document</option>
+          Persona
+          <select name="personaId" defaultValue={values?.personaId ?? INTERVIEW_PERSONA} aria-describedby="persona-help" className={field}>
+            <option value={INTERVIEW_PERSONA}>Interview-based</option>
             {personas.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -98,7 +99,7 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
             ))}
           </select>
           <span id="persona-help" className="text-[12.5px]">
-            The voice and rules every agent follows. You can add or change personas in project settings.
+            The voice and rules every agent follows. Interview-based: Forger interviews you and writes the persona from your answers. You can add or change personas in project settings.
           </span>
         </label>
 

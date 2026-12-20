@@ -8,6 +8,7 @@ const row = (id: string, name: string, description: string, scope: "team" | "pro
 // shortcut: personas live in memory per server process, a restart resets them; the real backend persists them
 const team: SettingItem[] = [
   row("enterprise-saas", "Enterprise SaaS", "Formal voice · NestJS conventions · Portal UI kit", "team", "Formal"),
+  row("fintech-api", "Fintech API", "Precise voice · Idempotent endpoints · Audit trail on every write", "team", "Precise"),
   row("forger-house", "Forger house style", "Plain voice · Ponytail rules · Dark dev UI", "team", "Plain"),
 ];
 const projectRows = new Map<string, SettingItem[]>();

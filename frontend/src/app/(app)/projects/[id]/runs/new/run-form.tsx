@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import type { Persona, RoleSetup } from "@/lib/api/types";
+import { INTERVIEW_PERSONA } from "@/lib/persona-input";
 import { MAX_REQUEST } from "@/lib/run-input";
 import { takeRunRequest } from "@/lib/run-handoff";
 import { startRunAction, type FormState } from "./actions";
@@ -50,6 +51,13 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId }: { proj
       <fieldset className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0">
         <legend className="mb-2.5 font-semibold">Persona</legend>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-2.5">
+          <label className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent">
+            <input type="radio" name="persona" value={INTERVIEW_PERSONA} defaultChecked={defaultPersonaId === INTERVIEW_PERSONA} className="mt-0.5 accent-accent" />
+            <span>
+              <span className="block font-semibold">Interview-based</span>
+              <span className="mt-[3px] block text-[12.5px] text-muted">Forger interviews you and writes the persona from your answers</span>
+            </span>
+          </label>
           {personas.map((p) => (
             <label
               key={p.id}
@@ -62,15 +70,8 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId }: { proj
               </span>
             </label>
           ))}
-          <label className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent">
-            <input type="radio" name="persona" value="" defaultChecked={!personas.some((p) => p.id === defaultPersonaId)} className="mt-0.5 accent-accent" />
-            <span>
-              <span className="block font-semibold">No persona</span>
-              <span className="mt-[3px] block text-[12.5px] text-muted">Agents use only the platform rules and the project&apos;s documents.</span>
-            </span>
-          </label>
         </div>
-        {!defaultPersonaId && <p className="m-0 text-[12.5px] text-muted">This project has no persona yet. Its first run creates one from the Authenticity document.</p>}
+        {defaultPersonaId === INTERVIEW_PERSONA && <p className="m-0 text-[12.5px] text-muted">This project has no persona yet. Its first run interviews you and writes one.</p>}
       </fieldset>
 
       <fieldset className="m-0 min-w-0 border-0 p-0">

@@ -69,6 +69,7 @@ describe("parseCreateProject", () => {
   const ok = { name: "Billing", repoUrl: "https://github.com/acme/billing.git", personaId: "p1" };
   it("returns the normalised input", () => {
     expect(parseCreateProject(ok)).toEqual({ ok: true, value: { name: "Billing", repoUrl: "github.com/acme/billing", personaId: "p1" } });
+    expect(parseCreateProject({ ...ok, personaId: "interview" })).toMatchObject({ ok: true, value: { personaId: "interview" } });
   });
   it("reports every failing field at once", () => {
     const r = parseCreateProject({ name: "", repoUrl: "nope", personaId: "" });
