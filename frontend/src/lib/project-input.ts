@@ -43,7 +43,7 @@ export function parseGithubRepo(raw: string): Parsed<string> {
 export const confirmationMatches = (typed: string, name: string) => name.length > 0 && typed === name;
 
 export type ProjectInput = { name: string; repoUrl: string; personaId: string };
-export type FieldErrors = { name?: string; repoUrl?: string; personaId?: string };
+export type FieldErrors = { name?: string; repoUrl?: string; personaId?: string; documents?: string };
 
 /** Validates the whole form; every failing field gets its message so they can all be shown inline. */
 export function parseCreateProject(raw: { name: string; repoUrl: string; personaId: string }): { ok: true; value: ProjectInput } | { ok: false; errors: FieldErrors } {

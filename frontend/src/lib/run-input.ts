@@ -23,11 +23,11 @@ export function parseStartRun(form: FormData): StartRunParse {
 export type DecisionParse = { ok: true; intent: "approve" | "reject"; note: string } | { ok: false; error: string; note: string };
 
 /** Approve the plan, or send it back to the architect (which needs a reason). */
-export function parseDecision(form: FormData): DecisionParse {
+export function parseDecision(form: FormData, subject: "plan" | "document" = "plan"): DecisionParse {
   const intent = String(form.get("intent") ?? "");
   const note = String(form.get("note") ?? "").trim();
   if (intent !== "approve" && intent !== "reject") return { ok: false, error: "Choose approve or send back.", note };
   if (note.length > MAX_NOTE) return { ok: false, error: `Keep the note under ${MAX_NOTE} characters.`, note };
-  if (intent === "reject" && !note) return { ok: false, error: "Say what the architect should change before sending the plan back.", note };
+  if (intent === "reject" && !note) return { ok: false, error: subject === "plan" ? "Say what the architect should change before sending the plan back." : "Say what should change before sending the document back.", note };
   return { ok: true, intent, note };
 }

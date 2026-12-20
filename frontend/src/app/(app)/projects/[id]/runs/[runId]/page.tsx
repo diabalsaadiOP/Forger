@@ -10,9 +10,11 @@ import { StageList } from "@/components/ui/stage-list";
 import { api } from "@/lib/api";
 import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
 import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
+import { foundationNote, foundationView, foundationWorking } from "@/lib/foundation";
 import { statusPresentation } from "@/lib/run-poll";
 import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy } from "@/lib/run-view";
 import { ApprovalFooter, CancelRunButton, CopyBranchButton } from "./run-actions";
+import { AnswersPanel, ReviewPanel } from "./foundation-panels";
 import { RunProgress } from "./run-progress";
 import { UsageByAgent } from "@/components/ui/usage-table";
 
@@ -33,7 +35,7 @@ function SidePanel({ title, children }: { title: string; children: ReactNode }) 
 const list = "m-0 flex list-none flex-col gap-[7px] p-0 text-[13px] text-text3";
 
 function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
-  const status = statusPresentation(run.status, run.stage);
+  const status = statusPresentation(run.status, run.stage, run.foundation?.gate);
   const meta = "flex flex-wrap gap-3.5 mt-2 text-[13px] text-muted";
   const outcome = run.result ? runOutcome(run, run.result) : null;
   return (
@@ -171,7 +173,9 @@ function ContextAside({ plan }: { plan: RunPlan }) {
 /** What the run is doing while no plan exists yet (the Architect is writing it) or while a later stage works. */
 function WorkingPanel({ run }: { run: RunDetail }) {
   const meta = run.stages.find((s) => s.state === "current")?.meta;
-  const { title, body } = workingCopy(run.stage, meta);
+  const copy = workingCopy(run.stage, meta);
+  const title = foundationWorking(run.stage) ?? copy.title;
+  const body = copy.body;
   return (
     <section aria-label="Run progress" role="status" className="flex min-w-0 flex-[999_1_460px] flex-col gap-2 rounded-lg border border-border bg-panel px-5 py-6">
       <div className="flex items-center gap-2.5 font-semibold">
@@ -338,6 +342,8 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
   const sandboxWorking = run.mode === "sandbox" && run.status === "running" && !!run.plan && !/architect|approval/i.test(run.stage);
   // The notice already sits inside the working panel or the not-pushed note in these cases.
   const noticeShownBelow = (run.status === "running" && (!run.plan || sandboxWorking)) || (!!run.result && runOutcome(run, run.result).kind === "not-pushed");
+  const view = foundationView(run);
+  const note = foundationNote(run.foundation);
   return (
     <div className="flex flex-col gap-5">
       <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
@@ -345,6 +351,7 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
       </nav>
       <Header run={run} projectId={id} />
       <RunProgress status={run.status} />
+      {note && <p className="m-0 text-[13px] text-muted">{note}</p>}
       {(run.status === "failed" || run.status === "cancelled") && <EndedNotice run={run} projectId={id} />}
       {run.notice && run.status !== "failed" && run.status !== "cancelled" && !noticeShownBelow && (
         <p role="status" className="m-0 rounded-md border border-border bg-panel px-3.5 py-2.5 text-[13px] text-text3">
@@ -366,7 +373,13 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
           <div className="flex-[1_1_220px] md:max-w-[240px]">
             <StageList stages={run.stages} />
           </div>
-          {run.plan ? (
+          {view.kind === "answers" && run.foundation ? (
+            <AnswersPanel foundation={run.foundation} projectId={id} runId={run.id} />
+          ) : view.kind === "review" && run.foundation?.draft ? (
+            <ReviewPanel draft={run.foundation.draft} projectId={id} runId={run.id} />
+          ) : view.kind === "working" ? (
+            <WorkingPanel run={run} />
+          ) : run.plan ? (
             <>
               {sandboxWorking ? (
                 <div className="grid min-w-0 flex-[999_1_460px] content-start gap-5">

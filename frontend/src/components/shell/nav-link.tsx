@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { chatActive, projectsActive, settingsActive, usageActive } from "@/lib/nav";
+import { chatActive, foundationActive, projectsActive, settingsActive, usageActive } from "@/lib/nav";
 
 function Item({ href, active, children }: { href: string; active: boolean; children: ReactNode }) {
   return (
@@ -57,6 +57,18 @@ export function UsageNavLink({ fallbackProjectId, children }: { fallbackProjectI
   const href = projectId ? `/projects/${projectId}/usage` : "/projects";
   return (
     <Item href={href} active={projectId ? usageActive(pathname, href) : false}>
+      {children}
+    </Item>
+  );
+}
+
+/** Foundation documents belong to a project: use the one being viewed, else the first project. */
+export function FoundationNavLink({ fallbackProjectId, children }: { fallbackProjectId?: string; children: ReactNode }) {
+  const projectId = useParams<{ id?: string }>().id ?? fallbackProjectId;
+  const pathname = usePathname();
+  const href = projectId ? `/projects/${projectId}/foundation` : "/projects";
+  return (
+    <Item href={href} active={projectId ? foundationActive(pathname, href) : false}>
       {children}
     </Item>
   );

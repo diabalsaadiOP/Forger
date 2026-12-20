@@ -1,4 +1,5 @@
-import { mockRunApi, removeMockRuns, startMockRun } from "./mock-runs";
+import { mockDocsApi, removeMockDocs } from "./mock-docs";
+import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
 import { legacyReply } from "../chat-stream";
 import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Persona, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
@@ -149,6 +150,7 @@ export const mockApi: ForgerApi = {
     withToken.delete(projectId);
     settingsByProject.delete(projectId);
     removeMockRuns(projectId);
+    removeMockDocs(projectId);
   },
   async listPersonas() {
     return structuredClone(personas);
@@ -183,6 +185,7 @@ export const mockApi: ForgerApi = {
     return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName: project.persona.name }, input.request) };
   },
   ...mockRunApi,
+  ...mockDocsApi,
   async getChat(projectId) {
     const project = findProject(projectId);
     if (!project) return null;

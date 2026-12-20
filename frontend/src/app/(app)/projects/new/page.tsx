@@ -15,7 +15,7 @@ export default function NewProjectPage() {
           <Link href="/projects">Projects</Link> / <span aria-current="page">New project</span>
         </nav>
         <h1 className="m-0 mt-2 text-[26px] font-semibold tracking-[-0.01em]">New project</h1>
-        <p className="m-0 mt-1.5 text-muted">Link one GitHub repository. Runs take a feature request to a reviewed branch of it.</p>
+        <p className="m-0 mt-1.5 text-muted">Build on an existing GitHub repository. Runs take a feature request to a reviewed branch of it; documents you add here teach Forger the product.</p>
       </div>
       <Suspense fallback={<div aria-hidden className="h-72 max-w-[640px] animate-pulse rounded-lg border border-border bg-panel" />}>
         <Form />

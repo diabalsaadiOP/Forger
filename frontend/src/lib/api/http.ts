@@ -71,4 +71,9 @@ export const httpApi: ForgerApi = {
   clearRepoToken: (projectId) => del(`/projects/${encodeURIComponent(projectId)}/repo-token`),
   getProjectUsage: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/usage`),
   getRunUsage: (runId) => get(`/runs/${encodeURIComponent(runId)}/usage`),
+  listDocuments: (projectId) => get(`/projects/${encodeURIComponent(projectId)}/documents`),
+  getDocument: (projectId, docId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/documents/${docId}`),
+  uploadDocument: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/documents`, input),
+  deleteDocument: (projectId, docId) => del(`/projects/${encodeURIComponent(projectId)}/documents/${docId}`),
+  answerRun: (runId, answers) => post(`/runs/${encodeURIComponent(runId)}/answers`, { answers }),
 };
