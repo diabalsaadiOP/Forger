@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Markdown } from "@/components/ui/markdown";
+import { withoutScoreTables } from "@/lib/foundation";
 import { Table } from "@/components/ui/table";
 import type { AuthGate, FoundationDraft, FoundationState } from "@/lib/api/types";
 import { formatAverage, liftAdvice, scoreWord } from "@/lib/foundation";
@@ -107,7 +108,7 @@ export function ReviewPanel({ draft, projectId, runId }: { draft: FoundationDraf
       </div>
       <div className="flex flex-col gap-5 p-5">
         {draft.gate && <AuthenticityCheck gate={draft.gate} />}
-        <Markdown text={draft.content} headingStart={3} />
+        <Markdown text={draft.gate ? withoutScoreTables(draft.content) : draft.content} headingStart={3} />
       </div>
       <ApprovalFooter projectId={projectId} runId={runId} subject="document" />
     </section>

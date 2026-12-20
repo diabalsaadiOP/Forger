@@ -360,9 +360,16 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
         </p>
       )}
       {usage && usage.total.calls > 0 && (
-        <SidePanel title={`Tokens · ${formatTokenCount(usage.total.totalTokens)} (${formatTokenCount(usage.total.inputTokens)} in, ${formatTokenCount(usage.total.outputTokens)} out)`}>
-          <UsageByAgent rows={usage.bySource} />
-        </SidePanel>
+        // one quiet line; the per-agent table opens on demand, so it does not push the stages and the plan down
+        <details className="group -mt-2 text-[13px] text-muted">
+          <summary className="cursor-pointer list-none rounded-md py-1 hover:text-text focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+            <span aria-hidden className="mr-1.5 inline-block transition-transform group-open:rotate-90">▸</span>
+            Tokens · {formatTokenCount(usage.total.totalTokens)} ({formatTokenCount(usage.total.inputTokens)} in, {formatTokenCount(usage.total.outputTokens)} out) · {usage.total.calls} {usage.total.calls === 1 ? "call" : "calls"}
+          </summary>
+          <div className="mt-2 rounded-[10px] border border-border bg-panel p-4">
+            <UsageByAgent rows={usage.bySource} />
+          </div>
+        </details>
       )}
       {run.result ? (
         <>

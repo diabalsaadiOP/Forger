@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FoundationState, RunDetail } from "./api/types";
 import { authGate } from "./api/mock-foundation";
-import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord } from "./foundation";
+import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord, withoutScoreTables } from "./foundation";
 import { statusPresentation, shouldPoll } from "./run-poll";
 import { workingCopy } from "./run-view";
 
@@ -80,5 +80,13 @@ describe("collectAnswers", () => {
   });
   it("ignores fields that are not questions of this run", () => {
     expect(collectAnswers(qs, form({ "answer-zzz": "x" }), false)).toEqual([]);
+  });
+});
+
+describe("withoutScoreTables", () => {
+  it("keeps the rules and the brief, drops the score table and what follows, and leaves other text alone", () => {
+    const doc = "# Authenticity profile\n\n## Rules for builders\n- ALWAYS: x\n\n## Design brief\nCalm.\n\n## Profile and scores\n| a |\n\n## Pass rules\n- Rule 1";
+    expect(withoutScoreTables(doc)).toBe("# Authenticity profile\n\n## Rules for builders\n- ALWAYS: x\n\n## Design brief\nCalm.");
+    expect(withoutScoreTables("# Business\ntext")).toBe("# Business\ntext");
   });
 });

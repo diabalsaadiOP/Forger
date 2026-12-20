@@ -62,3 +62,12 @@ export function collectAnswers(questions: { id: string }[], form: FormData, skip
 }
 
 export const MAX_ANSWER = 4000; // shortcut: client-side limit chosen here; the backend's own limit is not in the contract
+
+/**
+ * The Authenticity check above the draft already shows the pass rules and the 16-dimension table, so the markdown below it keeps only the
+ * rules for builders and the design brief: everything from "## Profile and scores" on is dropped (the full document stays in the project).
+ */
+export function withoutScoreTables(markdown: string): string {
+  const at = markdown.indexOf("## Profile and scores");
+  return at < 0 ? markdown : markdown.slice(0, at).trimEnd();
+}
