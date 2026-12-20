@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { INTERVIEW_PERSONA, PERSONA_WRITER, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, PERSONA_WRITER, WEB_SEARCH, type WebSearch, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -45,6 +45,7 @@ export class RunsService {
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Inject(PERSONA_WRITER) private readonly personaWriter: PersonaWriter,
     @Inject(PROJECT_PERSONA) private readonly projectPersona: ProjectPersonaSetter,
+    @Inject(WEB_SEARCH) private readonly search: WebSearch,
   ) {}
 
   private get teamId() {
@@ -102,7 +103,7 @@ export class RunsService {
       tools,
       similarRuns,
       // what the Business, Authenticity and Design workflow already has for this project (the form shows what a run will do)
-      foundation: { documents: docs.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind, version: d.version })) },
+      foundation: { documents: docs.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind, version: d.version })), research: { available: this.search.available() } },
     };
   }
 
