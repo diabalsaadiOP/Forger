@@ -69,4 +69,6 @@ export const httpApi: ForgerApi = {
   setSkillEnabled: (projectId, skillId, enabled) => post(`/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillId)}`, { enabled }),
   setRepoToken: (projectId, token) => put(`/projects/${encodeURIComponent(projectId)}/repo-token`, { token }),
   clearRepoToken: (projectId) => del(`/projects/${encodeURIComponent(projectId)}/repo-token`),
+  getProjectUsage: (projectId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/usage`),
+  getRunUsage: (runId) => get(`/runs/${encodeURIComponent(runId)}/usage`),
 };

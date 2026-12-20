@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatActive, projectsActive, settingsActive } from "./nav";
+import { chatActive, projectsActive, settingsActive, usageActive } from "./nav";
 
 describe("sidebar rules", () => {
   it("Chat is active on /chat only, not on project chats or lookalikes", () => {
@@ -15,10 +15,15 @@ describe("sidebar rules", () => {
     expect(projectsActive("/projects/p1/runs/r1")).toBe(true);
     expect(projectsActive("/projects/p1/chat")).toBe(true);
     expect(projectsActive("/projects/p1/settings")).toBe(false);
+    expect(projectsActive("/projects/p1/usage")).toBe(false);
     expect(projectsActive("/chat")).toBe(false);
   });
   it("Settings follows its own href", () => {
     expect(settingsActive("/projects/p1/settings", "/projects/p1/settings")).toBe(true);
     expect(settingsActive("/projects/p1/chat", "/projects/p1/settings")).toBe(false);
+  });
+  it("Usage follows its own href", () => {
+    expect(usageActive("/projects/p1/usage", "/projects/p1/usage")).toBe(true);
+    expect(usageActive("/projects/p1/settings", "/projects/p1/usage")).toBe(false);
   });
 });

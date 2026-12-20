@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModelRegistry } from '../ai/model-registry.js';
+import { USAGE_RECORDER, type UsageRecorder } from '../contracts/services.js';
 import { buildSystemPrompt } from './chat-prompt.js';
 import { SourceCollector } from './chat-sources.js';
 import { chatTools } from './chat-tools.js';
@@ -13,9 +14,10 @@ export class GeminiReplyGenerator implements ReplyGenerator {
   constructor(
     private readonly models: ModelRegistry,
     private readonly graph: GraphSearchService,
+    @Optional() @Inject(USAGE_RECORDER) private readonly usage?: UsageRecorder,
   ) {}
 
-  async *generate({ text, role, modelId, signal, project, history }: ReplyInput): AsyncGenerator<ReplyEvent> {
+  async *generate({ text, role, modelId, signal, teamId, project, history }: ReplyInput): AsyncGenerator<ReplyEvent> {
     const collector = new SourceCollector();
     const projectNames = await this.graph.projectNames();
     yield* streamReply({
@@ -26,6 +28,7 @@ export class GeminiReplyGenerator implements ReplyGenerator {
       tools: chatTools({ searchGraph: (q, n) => this.graph.search(project.id, q, n), projectNames, collector }),
       collector,
       signal,
+      onUsage: (u) => this.usage?.record({ teamId, projectId: project.id, source: 'chat', model: modelId, ...u }),
     });
   }
 }

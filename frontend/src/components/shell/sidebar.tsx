@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 import { connection } from "next/server";
-import { ChatNavLink, NavLink, SettingsNavLink } from "./nav-link";
+import { ChatNavLink, NavLink, SettingsNavLink, UsageNavLink } from "./nav-link";
 import { UserMenu } from "./user-menu";
 
 export function SidebarFrame({ children }: { children: React.ReactNode }) {
@@ -27,6 +27,7 @@ export async function Sidebar() {
       </button>
       <NavLink href="/projects">Projects</NavLink>
       <ChatNavLink>Chat</ChatNavLink>
+      <UsageNavLink fallbackProjectId={fallbackProjectId}>Usage</UsageNavLink>
       <SettingsNavLink fallbackProjectId={fallbackProjectId}>Settings</SettingsNavLink>
       <div className="grow" />
       <UserMenu name={user.name} role={user.role} />

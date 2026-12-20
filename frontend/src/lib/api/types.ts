@@ -180,6 +180,26 @@ export type SettingItem = {
 export type CreateProjectInput = { name: string; repoUrl: string; personaId?: string };
 export type AddSkillInput = { gitUrl: string; scope: Scope };
 
+/** Tokens the models used. Counted per successful model call, so a failed call is not in them: a floor, not a bill. */
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  calls: number;
+}
+/** Per agent: architect, dev, qa, review, and chat. */
+export interface UsageBySource extends UsageTotals {
+  source: string;
+}
+export interface UsageReport {
+  total: UsageTotals;
+  bySource: UsageBySource[];
+}
+export interface ProjectUsageReport extends UsageReport {
+  /** One entry per run (one prompt), newest first. */
+  runs: (UsageTotals & { runId: string })[];
+}
+
 export interface ForgerApi {
   getSession(): Promise<Session>;
   listProjects(): Promise<Project[]>;
@@ -202,4 +222,6 @@ export interface ForgerApi {
   setSkillEnabled(projectId: string, skillId: string, enabled: boolean): Promise<SettingItem>;
   setRepoToken(projectId: string, token: string): Promise<{ repoTokenSet: true }>;
   clearRepoToken(projectId: string): Promise<{ repoTokenSet: false }>;
+  getProjectUsage(projectId: string): Promise<ProjectUsageReport | null>;
+  getRunUsage(runId: string): Promise<UsageReport>;
 }

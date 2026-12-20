@@ -5,12 +5,17 @@ export function chatActive(pathname: string) {
   return pathname === "/chat" || pathname.startsWith("/chat/");
 }
 
-/** Projects: every project page, including a project's chat, except its Settings, which has its own entry. */
+/** Projects: every project page, including a project's chat, except its Settings and Usage, which have their own entries. */
 export function projectsActive(pathname: string) {
-  return pathname.startsWith("/projects") && !/\/projects\/[^/]+\/settings(\/|$)/.test(pathname);
+  return pathname.startsWith("/projects") && !/\/projects\/[^/]+\/(settings|usage)(\/|$)/.test(pathname);
 }
 
 /** Settings of the project being viewed (or of the first project when none is). */
 export function settingsActive(pathname: string, href: string) {
+  return pathname.startsWith(href);
+}
+
+/** Usage of the project being viewed (or of the first project when none is). */
+export function usageActive(pathname: string, href: string) {
   return pathname.startsWith(href);
 }

@@ -23,11 +23,11 @@ const flakyModel = (errors: APICallError[]) => {
   });
 };
 
-async function collect(model: MockLanguageModelV4, signal = new AbortController().signal, retryDelaysMs = [5, 5]) {
+async function collect(model: MockLanguageModelV4, signal = new AbortController().signal, retryDelaysMs = [5, 5], onUsage?: (u: unknown) => void) {
   const events: ReplyEvent[] = [];
   const collector = new SourceCollector();
   try {
-    for await (const e of streamReply({ model, system: 's', history: [{ role: 'user', text: 'q' }], text: 'q', tools: {}, collector, signal, retryDelaysMs })) events.push(e);
+    for await (const e of streamReply({ model, system: 's', history: [{ role: 'user', text: 'q' }], text: 'q', tools: {}, collector, signal, retryDelaysMs, ...(onUsage ? { onUsage } : {}) })) events.push(e);
   } catch (error) {
     return { events, error };
   }
@@ -66,5 +66,14 @@ describe('streamReply provider retry', () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(events).toEqual([]);
     expect(model.doStreamCalls).toHaveLength(1);
+  });
+
+  it('reports the tokens of a finished reply once (only the successful attempt), and nothing for a failed one', async () => {
+    const seen: unknown[] = [];
+    await collect(flakyModel([err(503)]), undefined, [5, 5], (u) => seen.push(u));
+    expect(seen).toEqual([{ inputTokens: 1, outputTokens: 1, totalTokens: 2 }]);
+    const failed: unknown[] = [];
+    await collect(flakyModel([err(400)]), undefined, [5, 5], (u) => failed.push(u));
+    expect(failed).toEqual([]);
   });
 });

@@ -12,6 +12,7 @@ import { REPO_CREDENTIALS, SETTINGS_READER, type RepoCredentials, type SettingsR
 import { Neo4jService } from '../src/graph/neo4j.service.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { createTestDatabase, loadTestEnv, type TestDatabase } from './db-test-utils.js';
@@ -41,7 +42,7 @@ describe('Repo credentials (e2e)', () => {
   const spies: Array<() => void> = [];
 
   beforeAll(async () => {
-    t = await createTestDatabase('repocreds', { ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('repocreds', { ...projectsSchema, ...runsSchema, ...usageSchema });
     db = t.db;
     await db.insert(projects).values([
       { teamId: TEAM, id: 'p1', name: 'One', repoUrl: 'github.com/a/one', personaId: 'p' },

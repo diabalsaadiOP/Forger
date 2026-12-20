@@ -1,7 +1,7 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CONNECTED_MODELS, DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
-import { PROJECT_LOOKUP, PROJECT_VIEW, type ModelOption, type ProjectLookup, type ProjectViewReader } from '../contracts/services.js';
+import { PROJECT_LOOKUP, PROJECT_VIEW, USAGE_RECORDER, type ModelOption, type ProjectLookup, type ProjectViewReader, type UsageRecorder } from '../contracts/services.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { buildWorkspacePrompt } from './chat-prompt.js';
 import { SourceCollector } from './chat-sources.js';
@@ -36,6 +36,7 @@ export class WorkspaceChatService {
     private readonly models: ModelRegistry,
     @Inject(PROJECT_LOOKUP) private readonly lookup: ProjectLookup,
     @Inject(PROJECT_VIEW) private readonly view: ProjectViewReader,
+    @Optional() @Inject(USAGE_RECORDER) private readonly usage?: UsageRecorder,
   ) {}
 
   async thread(): Promise<WorkspaceChatThread> {
@@ -91,6 +92,7 @@ export class WorkspaceChatService {
       tools: chatTools({ searchGraph: (q, n) => this.graph.searchTeam(q, n, scope?.id), projectNames, listProjects: () => this.listProjects(scope?.id), collector }),
       collector,
       signal,
+      onUsage: (u) => this.usage?.record({ teamId: this.currentTeam.teamId, projectId: scope?.id ?? null, source: 'chat', model: body.modelId, ...u }),
     });
   }
 

@@ -17,6 +17,7 @@ import { conversations, messages } from '../src/chat/chat.schema.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
 
@@ -76,7 +77,7 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
     });
 
   beforeAll(async () => {
-    t = await createTestDatabase('wschat', { ...chatSchema, ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('wschat', { ...chatSchema, ...projectsSchema, ...runsSchema, ...usageSchema });
     g = createTestGraph('wschat');
     const graph = {
       read: (...a: Parameters<Neo4jService['read']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.read(...a)),

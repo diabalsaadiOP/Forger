@@ -9,11 +9,12 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { StageList } from "@/components/ui/stage-list";
 import { api } from "@/lib/api";
 import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
-import { diffTotals, runStats, timeAgo } from "@/lib/format";
+import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
 import { statusPresentation } from "@/lib/run-poll";
 import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy } from "@/lib/run-view";
 import { ApprovalFooter, CancelRunButton, CopyBranchButton } from "./run-actions";
 import { RunProgress } from "./run-progress";
+import { UsageByAgent } from "@/components/ui/usage-table";
 
 const PROPOSAL_NOTE = "Proposal only: no branch was pushed. The sandbox that applies changes comes with milestone 5.";
 // Full literal class strings so Tailwind sees them; the icon and the word carry the status, the color only backs them up.
@@ -330,7 +331,7 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
 async function Run({ params }: { params: Promise<{ id: string; runId: string }> }) {
   await connection(); // run data and "started ... ago" depend on the clock
   const { id, runId } = await params;
-  const run = await api.getRun(runId);
+  const [run, usage] = await Promise.all([api.getRun(runId), api.getRunUsage(runId).catch(() => null)]);
   if (!run || run.projectId !== id) notFound(); // a run only opens under its own project
 
   // A sandbox run keeps its plan while Dev, QA and Review work: show the phase next to it.
@@ -349,6 +350,11 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
         <p role="status" className="m-0 rounded-md border border-border bg-panel px-3.5 py-2.5 text-[13px] text-text3">
           {run.notice}
         </p>
+      )}
+      {usage && usage.total.calls > 0 && (
+        <SidePanel title={`Tokens · ${formatTokenCount(usage.total.totalTokens)} (${formatTokenCount(usage.total.inputTokens)} in, ${formatTokenCount(usage.total.outputTokens)} out)`}>
+          <UsageByAgent rows={usage.bySource} />
+        </SidePanel>
       )}
       {run.result ? (
         <>

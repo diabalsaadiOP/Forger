@@ -1,5 +1,7 @@
 import { stepCountIs, streamText, type LanguageModel, type ToolSet } from 'ai';
 import { aiCallOptions } from '../ai/model-registry.js';
+import type { UsageInfo } from '../ai/usage.js';
+import { usageOf } from '../ai/usage.js';
 import { classifyProviderError } from '../ai/provider-errors.js';
 import { abortableSleep } from '../ai/provider-retry.js';
 import { clip, type SourceCollector } from './chat-sources.js';
@@ -26,6 +28,8 @@ export async function* streamReply(opts: {
   collector: SourceCollector;
   signal: AbortSignal;
   retryDelaysMs?: number[];
+  /** Called once with what the finished reply used (not for an aborted or failed one). Must not throw. */
+  onUsage?: (usage: UsageInfo) => Promise<void> | void;
 }): AsyncGenerator<ReplyEvent> {
   const delays = opts.retryDelaysMs ?? CHAT_RETRY_DELAYS_MS;
   for (let attempt = 0; ; attempt++) {
@@ -84,6 +88,7 @@ async function* streamOnce(opts: Parameters<typeof streamReply>[0]): AsyncGenera
     throw error;
   }
   if (signal.aborted) return;
+  await opts.onUsage?.(usageOf(await result.totalUsage));
   const sources = opts.collector.sources;
   if (sources.length) yield { type: 'sources', sources };
 }

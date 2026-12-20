@@ -13,6 +13,7 @@ import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
@@ -80,7 +81,7 @@ describe('Projects and runs (e2e)', () => {
   };
 
   beforeAll(async () => {
-    t = await createTestDatabase('projects', { ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('projects', { ...projectsSchema, ...runsSchema, ...usageSchema });
     g = createTestGraph('projects');
     // A real pool (several connections, search_path pinned to the test schema) so concurrent starts really race.
     // The Neon pooler rejects the `options` startup parameter, so use the direct (unpooled) endpoint for several real connections.

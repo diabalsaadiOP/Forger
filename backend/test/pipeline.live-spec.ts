@@ -10,6 +10,7 @@ import { SETTINGS_READER, type RoleSetup, type SettingsReader } from '../src/con
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { Neo4jService } from '../src/graph/neo4j.service.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
@@ -40,7 +41,7 @@ describe.skipIf(!process.env.LIVE_AI)('Full pipeline (live Gemini, throwaway sch
   const http = () => request(app.getHttpServer());
 
   beforeAll(async () => {
-    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema, ...usageSchema });
     g = createTestGraph('pipeline');
     pool = new Pool({ connectionString: loadTestEnv().DATABASE_URL.replace('-pooler', ''), max: 4, options: `-c search_path=${t.schemaName}` });
     const db: NodePgDatabase = drizzle({ client: pool });

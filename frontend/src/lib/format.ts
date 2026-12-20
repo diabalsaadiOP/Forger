@@ -36,3 +36,10 @@ export function runBadge(r: RunSummary): BadgeInfo {
   const tone: Tone = { waiting: "warn", running: "info", done: "good", failed: "bad" }[r.status] as Tone;
   return { tone, label: r.stage };
 }
+
+/** 950 -> "950", 12_400 -> "12.4k", 1_250_000 -> "1.25M": compact token counts for tiles and tables. */
+export function formatTokenCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 999_500) return `${(n / 1000).toFixed(n < 10_000 ? 2 : 1).replace(/\.?0+$/, "")}k`;
+  return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+}

@@ -11,6 +11,7 @@ import { RunsModule } from './runs/runs.module.js';
 import { SandboxModule } from './sandbox/sandbox.module.js';
 import { SessionModule } from './session/session.module.js';
 import { SettingsModule } from './settings/settings.module.js';
+import { UsageModule } from './usage/usage.module.js';
 
 // Each service adds one import line and one entry here for its module.
 @Module({
@@ -27,6 +28,7 @@ import { SettingsModule } from './settings/settings.module.js';
     PipelineModule,
     SettingsModule,
     ChatModule,
+    UsageModule,
   ],
 })
 export class AppModule {}

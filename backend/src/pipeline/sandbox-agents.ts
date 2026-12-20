@@ -5,6 +5,7 @@ import type { SandboxSession } from '../sandbox/sandbox-session.js';
 import { makeSandboxTools } from '../sandbox/sandbox-tools.js';
 import type { GroundedQa, QaCommand } from '../runs/runs.types.js';
 import { layersToSystem, type PromptLayer } from './agent-factory.js';
+import { usageOf } from '../ai/usage.js';
 import type { AgentCtx } from './agents.js';
 import { devSummarySchema, honestText, reviewSchema, sandboxQaSchema, type ReviewOutput, type SandboxQaOutput } from './schemas.js';
 
@@ -133,6 +134,7 @@ async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLayer[], t
     stopWhen: stepCountIs(steps),
     ...aiCallOptions(ctx.signal),
   });
+  await ctx.onUsage?.(usageOf(result.totalUsage));
   let output: z.infer<S> | undefined;
   try {
     output = result.output as z.infer<S>;

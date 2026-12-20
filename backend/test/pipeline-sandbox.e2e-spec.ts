@@ -20,6 +20,7 @@ import { projects } from '../src/projects/projects.schema.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { HostGit } from '../src/sandbox/host-git.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
@@ -118,7 +119,7 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     git(seedDir, 'commit', '-q', '-m', 'init');
     git(seedDir, 'push', '-q', 'origin', 'HEAD:main');
 
-    t = await createTestDatabase('pipesbx', { ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('pipesbx', { ...projectsSchema, ...runsSchema, ...usageSchema });
     const direct = (process.env.DATABASE_URL ?? '').replace('-pooler', '');
     pool = new Pool({ connectionString: direct, max: 6, options: `-c search_path=${t.schemaName}` });
     db = drizzle({ client: pool });

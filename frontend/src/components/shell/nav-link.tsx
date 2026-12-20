@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { chatActive, projectsActive, settingsActive } from "@/lib/nav";
+import { chatActive, projectsActive, settingsActive, usageActive } from "@/lib/nav";
 
 function Item({ href, active, children }: { href: string; active: boolean; children: ReactNode }) {
   return (
@@ -45,6 +45,18 @@ export function SettingsNavLink({ fallbackProjectId, children }: { fallbackProje
   const href = projectId ? `/projects/${projectId}/settings` : "/projects";
   return (
     <Item href={href} active={projectId ? settingsActive(pathname, href) : false}>
+      {children}
+    </Item>
+  );
+}
+
+/** Token usage belongs to a project: use the one being viewed, else the first project. */
+export function UsageNavLink({ fallbackProjectId, children }: { fallbackProjectId?: string; children: ReactNode }) {
+  const projectId = useParams<{ id?: string }>().id ?? fallbackProjectId;
+  const pathname = usePathname();
+  const href = projectId ? `/projects/${projectId}/usage` : "/projects";
+  return (
+    <Item href={href} active={projectId ? usageActive(pathname, href) : false}>
       {children}
     </Item>
   );

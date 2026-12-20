@@ -4,7 +4,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
+import { PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
 import type { RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
@@ -94,6 +94,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     private readonly sandbox: SandboxService,
     private readonly git: HostGit,
     @Inject(REPO_CREDENTIALS) private readonly credentials: RepoCredentials,
+    @Inject(USAGE_RECORDER) private readonly usage: UsageRecorder,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
@@ -227,7 +228,11 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     const persona = personas.find((p) => p.id === art?.personaId) ?? personas.find((p) => p.name === row.personaName);
     const setup: RoleSetup | undefined = setups.find((s) => s.role === role);
     const modelId = row.models?.[role] ?? setup?.defaultModelId ?? DEFAULT_MODEL_ID;
-    const ctx: AgentCtx = { model: this.models.languageModel(modelId), signal };
+    const ctx: AgentCtx = {
+      model: this.models.languageModel(modelId),
+      signal,
+      onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: role, model: modelId, ...u }),
+    };
     const label = (setup?.models.find((m) => m.id === modelId)?.label ?? modelId).split(' · ')[0]!;
     return {
       persona,

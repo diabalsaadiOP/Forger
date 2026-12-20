@@ -74,3 +74,20 @@ export interface SettingsReader {
   roleSetups(teamId: string, projectId: string): Promise<RoleSetup[]>;
   models(teamId: string, projectId: string): Promise<ModelOption[]>;
 }
+
+/** Records the tokens a model call used. Provided by the Usage service; best effort: it never throws. */
+export const USAGE_RECORDER = Symbol('USAGE_RECORDER');
+export type UsageSource = RunRole | 'chat';
+export interface UsageEntry {
+  teamId: string;
+  projectId: string | null;
+  runId?: string | null;
+  source: UsageSource;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+export interface UsageRecorder {
+  record(entry: UsageEntry): Promise<void>;
+}

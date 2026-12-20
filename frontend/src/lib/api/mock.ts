@@ -244,4 +244,31 @@ export const mockApi: ForgerApi = {
     withToken.delete(projectId);
     return { repoTokenSet: false };
   },
+  async getProjectUsage(projectId) {
+    if (!findProject(projectId)) return null;
+    // mock data: fixed sample numbers, the real counts come from the backend
+    const run = (runId: string, calls: number, k: number) => ({ runId, calls, inputTokens: k * 700, outputTokens: k * 300, totalTokens: k * 1000 });
+    return {
+      total: { calls: 14, inputTokens: 9800, outputTokens: 4200, totalTokens: 14_000 },
+      bySource: [
+        { source: "architect", calls: 4, inputTokens: 2800, outputTokens: 1200, totalTokens: 4000 },
+        { source: "dev", calls: 3, inputTokens: 3500, outputTokens: 1500, totalTokens: 5000 },
+        { source: "qa", calls: 2, inputTokens: 1400, outputTokens: 600, totalTokens: 2000 },
+        { source: "review", calls: 2, inputTokens: 1400, outputTokens: 600, totalTokens: 2000 },
+        { source: "chat", calls: 3, inputTokens: 700, outputTokens: 300, totalTokens: 1000 },
+      ],
+      runs: [run("run-143", 7, 9), run("run-142", 4, 4)],
+    };
+  },
+  async getRunUsage() {
+    return {
+      total: { calls: 5, inputTokens: 500, outputTokens: 250, totalTokens: 750 },
+      bySource: [
+        { source: "architect", calls: 2, inputTokens: 200, outputTokens: 100, totalTokens: 300 },
+        { source: "dev", calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+        { source: "qa", calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+        { source: "review", calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      ],
+    };
+  },
 };

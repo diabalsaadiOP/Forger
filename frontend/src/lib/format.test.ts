@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, RunSummary } from "./api/types";
-import { diffTotals, projectBadge, runBadge, runStats, timeAgo } from "./format";
+import { diffTotals, formatTokenCount, projectBadge, runBadge, runStats, timeAgo } from "./format";
 
 const now = new Date("2026-12-06T12:00:00Z");
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -51,5 +51,20 @@ describe("run summary helpers", () => {
   });
   it("sums diff lines", () => {
     expect(diffTotals([{ added: 88, removed: 0 }, { added: 12, removed: 3 }])).toEqual({ added: 100, removed: 3 });
+  });
+});
+
+describe("formatTokenCount", () => {
+  it.each([
+    [0, "0"],
+    [950, "950"],
+    [1000, "1k"],
+    [1250, "1.25k"],
+    [12_400, "12.4k"],
+    [999_999, "1M"],
+    [1_000_000, "1M"],
+    [1_250_000, "1.25M"],
+  ])("%d -> %s", (n, expected) => {
+    expect(formatTokenCount(n)).toBe(expected);
   });
 });

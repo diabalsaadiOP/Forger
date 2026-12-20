@@ -16,6 +16,7 @@ import { PipelineService } from '../src/pipeline/pipeline.service.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { seed } from '../src/projects/seed.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { runs } from '../src/runs/runs.schema.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { CurrentTeam } from '../src/session/current-team.js';
@@ -84,7 +85,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     );
 
   beforeAll(async () => {
-    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema });
+    t = await createTestDatabase('pipeline', { ...projectsSchema, ...runsSchema, ...usageSchema });
     g = createTestGraph('pipeline');
     const direct = loadTestEnv().DATABASE_URL.replace('-pooler', '');
     pool = new Pool({ connectionString: direct, max: 6, options: `-c search_path=${t.schemaName}` });
@@ -181,6 +182,23 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     expect(artifacts.every((a) => a.projectId === 'client-portal' && a.title && a.summary)).toBe(true);
     const runNode = await g.graph.read<{ status: string; title: string }>(g.teamId, 'MATCH (r:Run {id: $id, teamId: $teamId}) RETURN r.status AS status, r.title AS title', { id });
     expect(runNode).toEqual([{ status: 'done', title: 'Add dark mode' }]);
+  });
+
+  it('tokens are counted per run (per agent) and per project, and a project delete removes them', async () => {
+    const id = await toGate();
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    await waitFor(id, 'done');
+    const runUsage = (await http().get(`/api/runs/${id}/usage`).expect(200)).body;
+    // the scripted model reports 100 in + 50 out per call; the Architect also runs the persona check (a second call)
+    expect(runUsage.bySource.map((s: { source: string }) => s.source)).toEqual(['architect', 'dev', 'qa', 'review']);
+    expect(runUsage.bySource[0]).toMatchObject({ source: 'architect', calls: 2, inputTokens: 200, outputTokens: 100, totalTokens: 300 });
+    expect(runUsage.bySource[1]).toMatchObject({ source: 'dev', calls: 1, inputTokens: 100, outputTokens: 50, totalTokens: 150 });
+    expect(runUsage.total).toMatchObject({ calls: 5, inputTokens: 500, outputTokens: 250, totalTokens: 750 });
+    const projectUsage = (await http().get('/api/projects/client-portal/usage').expect(200)).body;
+    const mine = projectUsage.runs.find((r: { runId: string }) => r.runId === id);
+    expect(mine).toMatchObject({ calls: 5, totalTokens: 750 });
+    expect(projectUsage.total.totalTokens).toBeGreaterThanOrEqual(750);
+    await http().get('/api/projects/nope/usage').expect(404);
   });
 
   it('only the Architect and Review are offered graph_search; Dev and QA are not', async () => {

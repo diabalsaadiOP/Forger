@@ -20,6 +20,7 @@ import { PipelineService } from '../src/pipeline/pipeline.service.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as usageSchema from '../src/usage/usage.schema.js';
 import { runCounters, runs } from '../src/runs/runs.schema.js';
 import { HostGit } from '../src/sandbox/host-git.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
@@ -111,7 +112,7 @@ describe('Projects create and delete (e2e)', () => {
     git(seedDir, 'commit', '-q', '-m', 'init');
     git(seedDir, 'push', '-q', 'origin', 'HEAD:main');
 
-    t = await createTestDatabase('crud', { ...projectsSchema, ...runsSchema, ...chatSchema, ...settingsSchema });
+    t = await createTestDatabase('crud', { ...projectsSchema, ...runsSchema, ...usageSchema, ...chatSchema, ...settingsSchema });
     g = createTestGraph('crud');
     TEAM = g.teamId;
     OTHER_GRAPH_TEAM = `${g.teamId}-b`; // nodes of another team, tagged by testRun for cleanup

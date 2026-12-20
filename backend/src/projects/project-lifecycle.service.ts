@@ -8,6 +8,7 @@ import { Neo4jService } from '../graph/neo4j.service.js';
 import { PipelineService } from '../pipeline/pipeline.service.js';
 import { runs } from '../runs/runs.schema.js';
 import { settingsItems } from '../settings/settings.schema.js';
+import { tokenUsage } from '../usage/usage.schema.js';
 import { projects } from './projects.schema.js';
 import { RESERVED_SLUG, slugify, type CreateProject } from './projects.schemas.js';
 
@@ -62,6 +63,7 @@ export class ProjectLifecycleService {
       // messages go with their conversation (foreign key, on delete cascade)
       await tx.delete(conversations).where(and(eq(conversations.teamId, teamId), eq(conversations.projectId, id)));
       await tx.delete(runs).where(and(eq(runs.teamId, teamId), eq(runs.projectId, id))); // run_counters stays: run ids stay unique
+      await tx.delete(tokenUsage).where(and(eq(tokenUsage.teamId, teamId), eq(tokenUsage.projectId, id)));
       await tx.delete(settingsItems).where(and(eq(settingsItems.teamId, teamId), eq(settingsItems.projectId, id)));
       await tx.delete(projects).where(and(eq(projects.teamId, teamId), eq(projects.id, id))); // holds the encrypted repo token
     });

@@ -1,13 +1,15 @@
 import { generateText, Output, stepCountIs, tool, type LanguageModel, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { aiCallOptions } from '../ai/model-registry.js';
+import { usageOf, type UsageInfo } from '../ai/usage.js';
 import { ARCHITECT_STEPS } from './sandbox-agents.js';
 import { layersToSystem, type PromptLayer } from './agent-factory.js';
 import { devSchema, personaCheckSchema, planSchema, qaSchema, reviewSchema, type DevOutput, type PlanOutput, type QaOutput, type ReviewOutput } from './schemas.js';
 
 // One function per agent. Model access is passed in (from ModelRegistry); nothing here touches the database.
 
-export type AgentCtx = { model: LanguageModel; signal?: AbortSignal };
+/** `onUsage` receives what each finished model call used (the whole tool loop counts as one call). It must not throw. */
+export type AgentCtx = { model: LanguageModel; signal?: AbortSignal; onUsage?: (usage: UsageInfo) => Promise<void> | void };
 export type GraphHit = { kind: string; title: string; summary: string };
 export type GraphLookup = (query: string) => Promise<GraphHit[]>;
 export type Usage = { tokens: number };
@@ -32,6 +34,7 @@ async function structured<T>(ctx: AgentCtx, layers: PromptLayer[], schema: z.Zod
     ...(tools ? { tools, stopWhen: stepCountIs(MAX_TOOL_STEPS) } : {}),
     ...aiCallOptions(ctx.signal),
   });
+  await ctx.onUsage?.(usageOf(result.totalUsage));
   return { output: result.output as T, tokens: tokensOf(result.totalUsage) };
 }
 
@@ -67,6 +70,7 @@ export async function runArchitect(ctx: AgentCtx, layers: PromptLayer[], lookup:
     ...(tools ? { tools: tools as never, stopWhen: stepCountIs(repoTools ? ARCHITECT_STEPS : MAX_TOOL_STEPS) } : {}),
     ...aiCallOptions(ctx.signal),
   });
+  await ctx.onUsage?.(usageOf(result.totalUsage));
   const calls = result.steps.flatMap((s) => s.toolCalls);
   return {
     plan: result.output as PlanOutput,
