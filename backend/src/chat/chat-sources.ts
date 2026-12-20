@@ -1,7 +1,6 @@
 // Provenance for chat answers. Sources are computed here, from what the tools returned in one request. The model never writes one:
 // it only cites numbers it saw in a tool result, and `applyCitations` throws away any number that is not in the list.
 
-// shortcut: 'web' is only a reserved kind (no web research yet, the Google Search grounding has no quota on this key); add a web tool that feeds the collector when it does.
 export type ChatSourceKind = 'run' | 'decision' | 'artifact' | 'project' | 'web';
 
 export type ChatSource = {
@@ -14,12 +13,16 @@ export type ChatSource = {
   projectName?: string;
   /** Internal path computed by the server, never a URL taken from node content. */
   href?: string;
+  /** Web sources only: the http(s) address a search returned. It is the only external link, and it is shown as plain text and a link the user chooses to open. */
+  url?: string;
   /** False when the model consulted the source but did not cite it in the answer. */
   cited: boolean;
 };
 
 export type SourceCandidate = {
-  kind: Exclude<ChatSourceKind, 'web'>;
+  kind: ChatSourceKind;
+  /** Web sources: the result's address (http or https only; anything else is dropped). */
+  url?: string;
   id: string;
   title: string;
   summary?: string;
@@ -39,8 +42,20 @@ export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const safe = (s: string | undefined): s is string => typeof s === 'string' && SAFE_ID.test(s);
 
+/** The address of a web result: http or https, bounded, otherwise nothing. */
+export function webUrl(u: string | undefined): string | undefined {
+  if (!u || u.length > 500) return undefined;
+  try {
+    const url = new URL(u);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Internal path of a source, or undefined when the ids needed for it are missing or not plain identifiers. */
 export function sourceHref(c: Pick<SourceCandidate, 'kind' | 'id' | 'projectId' | 'runId'>): string | undefined {
+  if (c.kind === 'web') return undefined;
   if (c.kind === 'project') return safe(c.id) ? `/projects/${encodeURIComponent(c.id)}` : undefined;
   const runId = c.kind === 'run' ? c.id : c.runId;
   if (!safe(c.projectId) || !safe(runId)) return undefined;
@@ -58,7 +73,9 @@ export class SourceCollector {
     const known = this.byKey.get(key);
     if (known) return known;
     if (this.list.length >= MAX_SOURCES) return undefined;
-    const href = sourceHref(c);
+    const href = c.kind === 'web' ? undefined : sourceHref(c);
+    const url = c.kind === 'web' ? webUrl(c.url) : undefined;
+    if (c.kind === 'web' && !url) return undefined; // a web source without a valid address is not a source
     const source: ChatSource = {
       n: this.list.length + 1,
       kind: c.kind,
@@ -68,6 +85,7 @@ export class SourceCollector {
       ...(c.projectId ? { projectId: clip(c.projectId, 100) } : {}),
       ...(c.projectName ? { projectName: clip(c.projectName, TITLE_MAX) } : {}),
       ...(href ? { href } : {}),
+      ...(url ? { url } : {}),
       cited: false,
     };
     this.list.push(source);

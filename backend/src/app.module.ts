@@ -9,6 +9,7 @@ import { HealthModule } from './health/health.module.js';
 import { PipelineModule } from './pipeline/pipeline.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { RunsModule } from './runs/runs.module.js';
+import { ResearchModule } from './research/research.module.js';
 import { SandboxModule } from './sandbox/sandbox.module.js';
 import { SessionModule } from './session/session.module.js';
 import { SettingsModule } from './settings/settings.module.js';
@@ -31,6 +32,7 @@ import { UsageModule } from './usage/usage.module.js';
     ChatModule,
     UsageModule,
     FoundationModule,
+    ResearchModule,
   ],
 })
 export class AppModule {}

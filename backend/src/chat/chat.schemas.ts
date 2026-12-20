@@ -10,6 +10,8 @@ export const sendMessageSchema = z.object({
   conversationId: z.string().min(1).max(100).optional(),
   /** Start a new conversation instead of continuing the latest one. */
   newConversation: z.boolean().optional(),
+  /** The user allows a web search for this message (off unless they ask for it). */
+  webSearch: z.boolean().optional(),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 
@@ -25,5 +27,10 @@ export const workspaceSendSchema = z.object({
   projectId: z.string().min(1).max(200).optional(),
   newConversation: z.boolean().optional(),
   conversationId: z.string().min(1).max(100).optional(),
+  webSearch: z.boolean().optional(),
 });
 export type WorkspaceSend = z.infer<typeof workspaceSendSchema>;
+
+/** Saves what a chat answer found into a project's memory. */
+export const saveToProjectSchema = z.object({ projectId: z.string().min(1).max(200) });
+export type SaveToProject = z.infer<typeof saveToProjectSchema>;

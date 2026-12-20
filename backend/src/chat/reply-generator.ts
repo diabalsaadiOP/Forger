@@ -10,6 +10,8 @@ export type ReplyInput = {
   role: string;
   modelId: string;
   signal: AbortSignal;
+  /** The user allowed a web search for this message. */
+  webSearch?: boolean;
   teamId: string;
   project: ReplyProject;
   /** Last 20 messages of the conversation, oldest first; the last one is the message being answered. */

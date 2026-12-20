@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4908e11f-3e05-4c2f-ad39-6ebcd904a5d5",
+  "prevIds": [
+    "f026c76c-3652-4171-8735-bf3420577873"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "project_docs",
+        "screens"
+      ],
+      "writes": [
+        "s|col|public.project_docs.screens",
+        "n|col|public.project_docs.screens",
+        "e|col|public.project_docs.screens"
+      ],
+      "reads": [
+        "n|tbl|public.project_docs",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_docs",
+        "name": "screens",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

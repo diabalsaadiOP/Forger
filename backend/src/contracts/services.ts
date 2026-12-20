@@ -94,7 +94,8 @@ export interface UsageRecorder {
 
 /** The project's knowledge documents: uploads plus the three foundation documents (business, authenticity, design). Provided by the Foundation service. */
 export const PROJECT_DOCS = Symbol('PROJECT_DOCS');
-export type FoundationKind = 'business' | 'authenticity' | 'design';
+/** The documents of the workflow: `research` is the Researcher's report (web findings, approved like the others); the other three are the foundation proper. */
+export type FoundationKind = 'research' | 'business' | 'authenticity' | 'design';
 export type DocKind = 'upload' | FoundationKind;
 export interface ProjectDocRecord {
   id: number;
@@ -105,13 +106,17 @@ export interface ProjectDocRecord {
   /** Foundation documents are 'approved' once the founder approved them; uploads are 'none'. */
   status: 'approved' | 'none';
   version: number;
+  /** Design only: the approved screens (inert HTML). */
+  screens?: { name: string; html: string }[];
   updatedAt: Date;
 }
 export interface ProjectDocs {
   /** Every document of the project, oldest first, with content. */
   list(teamId: string, projectId: string): Promise<ProjectDocRecord[]>;
+  /** Adds a note to the project's memory (stored like an uploaded document: listed on the Foundation page, searchable in chat). */
+  addNote(teamId: string, projectId: string, title: string, content: string): Promise<ProjectDocRecord>;
   /** Stores an approved foundation document: replaces the project's one document of that kind and bumps its version. */
-  saveFoundation(teamId: string, projectId: string, kind: FoundationKind, title: string, content: string): Promise<ProjectDocRecord>;
+  saveFoundation(teamId: string, projectId: string, kind: FoundationKind, title: string, content: string, screens?: { name: string; html: string }[]): Promise<ProjectDocRecord>;
 }
 
 /** Writes a persona (a project's own voice and rules). Provided by the Settings service. */
@@ -129,3 +134,18 @@ export interface ProjectPersonaSetter {
 
 /** A persona choice that is not a stored persona: "interview me and write it". Valid wherever a persona is chosen (new project, new run). */
 export const INTERVIEW_PERSONA = 'interview';
+
+/** Web search for the Researcher. Provided by the Research module; results are untrusted text from the open web. */
+export const WEB_SEARCH = Symbol('WEB_SEARCH');
+export interface WebHit {
+  title: string;
+  url: string;
+  /** An extract of the page, bounded. */
+  snippet: string;
+}
+export interface WebSearch {
+  /** False when no search key is configured: the Researcher is then skipped. */
+  available(): boolean;
+  /** Never throws for a provider failure: an empty list. */
+  search(query: string): Promise<WebHit[]>;
+}

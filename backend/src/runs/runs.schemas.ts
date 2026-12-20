@@ -18,5 +18,7 @@ export const recentSchema = z.object({ recent: z.stringbool().optional() });
 /** Answers to the interview questions: any question can be left out (it is recorded as "I don't know"). */
 export const answersSchema = z.object({
   answers: z.array(z.object({ id: z.string().trim().min(1).max(20), text: z.string().max(2000) })).max(12),
+  /** Continue to the next step now, without asking more (during the Interview the agent otherwise asks again until it is 90% sure). */
+  done: z.boolean().optional(),
 });
 export type Answers = z.infer<typeof answersSchema>;

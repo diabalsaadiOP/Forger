@@ -9,6 +9,7 @@ import type { App } from 'supertest/types.js';
 import { APICallError } from 'ai';
 import { ModelRegistry } from '../src/ai/model-registry.js';
 import { PROVIDER_RETRY, type RetryPolicy } from '../src/ai/provider-retry.js';
+import { WEB_SEARCH, type WebHit } from '../src/contracts/services.js';
 import { AppModule } from '../src/app.module.js';
 import { SETTINGS_READER, type RoleSetup, type SettingsReader } from '../src/contracts/services.js';
 import { Neo4jService } from '../src/graph/neo4j.service.js';
@@ -54,6 +55,9 @@ describe('Agent pipeline (e2e, scripted model)', () => {
   let graphDown = false;
   let script: Script = happy;
   const mock = scriptedModel(() => script);
+  // the web search the Researcher uses: off by default, a test turns it on
+  const web = { on: false, hits: [{ title: 'Personal Data Protection Law', url: 'https://example.gov.jo/pdpl', snippet: 'Law no. 24 of 2023.' }] as WebHit[], queries: [] as string[] };
+  const webSearch = { available: () => web.on, search: async (q: string) => (web.queries.push(q), web.hits) };
   const retry: RetryPolicy = { scheduleMs: [20, 20, 20], maxTotalWaitMs: 10_000 }; // tiny waits: the real policy waits minutes
   const overloaded = () => new APICallError({ message: 'The model is overloaded. Please try again later. key AIzaSySECRET', url: 'https://x', requestBodyValues: {}, statusCode: 503, isRetryable: false });
   const http = () => request(app.getHttpServer());
@@ -77,6 +81,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
   };
   const reset = (next: Script = happy) => {
     script = next;
+    web.on = false;
+    web.queries.length = 0;
     for (const k of Object.keys(mock.calls) as Role[]) mock.calls[k] = 0;
     mock.prompts.length = 0;
     for (const k of Object.keys(mock.toolsOffered) as Role[]) mock.toolsOffered[k].clear();
@@ -103,6 +109,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       .useValue(Object.assign(new ModelRegistry({ get: () => 'k' } as never), { languageModel: () => mock.model }))
       .overrideProvider(PROVIDER_RETRY)
       .useValue(retry)
+      .overrideProvider(WEB_SEARCH)
+      .useValue(webSearch)
       .overrideProvider(SETTINGS_READER)
       .useValue(settingsDouble)
       .overrideProvider(getDrizzleToken())
@@ -262,6 +270,8 @@ describe('Agent pipeline (e2e, scripted model)', () => {
 
       const design = await atGate(id, 'review');
       expect(design.foundation.draft.kind).toBe('design');
+      expect(design.foundation.draft.screens.map((x: { name: string }) => x.name)).toEqual(['Check-in', 'Rooms']); // the design is drawn as screens the founder can look at
+      expect(design.foundation.draft.screens[0].html).toContain('<h1>Check-in</h1>');
       await act(id, 'approve').expect(200);
 
       const plan = await waitFor(id, 'waiting'); // now the usual Architect plan and approval gate
@@ -277,7 +287,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       const done = await waitFor(id, 'done');
       expect(done.result).toBeTruthy();
       expect(mock.prompts.filter((p) => p.includes('<project_foundation>')).length).toBeGreaterThanOrEqual(4); // Architect, Dev, QA and Review all got it
-      expect(mock.calls).toMatchObject({ triage: 0, interview: 1, business: 1, authenticity: 1, design: 1 });
+      expect(mock.calls).toMatchObject({ triage: 0, interview: 2, business: 1, authenticity: 1, design: 1, mockups: 1 }); // the interview asked again after the answers, then was sure
     });
 
     it('sending a draft back with a reason makes the same agent write it again, seeing the old draft and the reason', async () => {
@@ -285,7 +295,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       const id = await startOn('forger');
       const first = await atGate(id, 'review'); // no questions: straight to the Business draft
       expect(first.foundation.draft.kind).toBe('business');
-      expect(first.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: 'nothing to ask' });
+      expect(first.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: '100% sure' });
       await act(id, 'reject', { reason: 'Add the invoicing feature' }).expect(200);
       const second = await atGate(id, 'review');
       expect(second.foundation.draft.kind).toBe('business');
@@ -309,7 +319,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       await act(id, 'approve').expect(200); // business
       const ask = await atGate(id, 'answers'); // follow-up from the Authenticity gate
       expect(ask.stage).toBe('Authenticity questions');
-      expect(ask.foundation).toMatchObject({ step: 'authenticity', rounds: 2 });
+      expect(ask.foundation).toMatchObject({ step: 'authenticity', followUps: 1 });
       expect(ask.foundation.questions[0].text).toContain('guest data');
       await act(id, 'answers', { answers: [{ id: 'q1', text: 'Jordan data protection law' }] }).expect(200);
       const draft = await atGate(id, 'review');
@@ -380,6 +390,40 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       expect(mock.calls.business).toBe(0);
     });
 
+    it('with web search on, the Researcher runs after the interview, cites only real results, and its report is approved like the others', async () => {
+      reset(); // switches web search off again, so turn it on after
+      web.on = true;
+      const id = await startOn('billing');
+      const asking = await atGate(id, 'answers');
+      expect(asking.stages.map((x: { label: string }) => x.label).slice(0, 5)).toEqual(['Interview', 'Research', 'Business', 'Authenticity', 'Design']);
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'Hotel receptionists in Amman' }] }).expect(200);
+      const research = await atGate(id, 'review');
+      expect(research.stage).toBe('Research review');
+      expect(research.foundation.draft.kind).toBe('research');
+      const report = research.foundation.draft.content as string;
+      expect(web.queries).toEqual(['Jordan data protection law hotels']);
+      expect(report).toContain('[the law](https://example.gov.jo/pdpl)'); // a real result stays linked
+      expect(report).not.toContain('invented.example'); // anything the search did not return is removed
+      expect(report).toContain('## Sources\n- [Personal Data Protection Law](https://example.gov.jo/pdpl)');
+      expect(mock.calls.business).toBe(0); // the documents wait for the research to be approved
+      await act(id, 'approve').expect(200);
+      expect((await http().get('/api/projects/billing/documents').expect(200)).body.map((d: { kind: string }) => d.kind)).toEqual(['research']);
+      const business = await atGate(id, 'review');
+      expect(business.foundation.draft.kind).toBe('business');
+      expect(mock.prompts.at(-1)).toContain('approved_research'); // the next documents are written with the findings
+      expect(mock.prompts.at(-1)).toContain('example.gov.jo/pdpl');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('with web search off there is no Researcher and the run says so', async () => {
+      const id = await startOn('billing');
+      const asking = await atGate(id, 'answers');
+      expect(asking.stages.map((x: { label: string }) => x.label)).not.toContain('Research');
+      expect(asking.foundation.reason).toContain('Web research is off');
+      expect(mock.calls.research).toBe(0);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
     it('a model error in a foundation agent fails the run naming that agent, with no provider text', async () => {
       reset((role, call, s) => {
         if (role === 'interview') return { questions: [] };
@@ -390,6 +434,215 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       expect(run.notice).toMatch(/^The Business agent could not finish/);
       expect(JSON.stringify(run)).not.toMatch(/AIza|SECRET|exploded/);
       expect(run.stages.find((s: { label: string }) => s.label === 'Business')).toMatchObject({ note: { text: 'failed', tone: 'bad' } });
+    });
+
+    it('the interview keeps asking until the agent is 90% sure, showing its confidence each round', async () => {
+      const confidences = [55, 72, 93];
+      reset((role, call, s) => {
+        if (role === 'interview') return call <= 2 ? { confidence: confidences[call - 1], understood: `round ${call}`, questions: [{ text: `Question of round ${call}?`, why: 'w' }] } : { confidence: confidences[2], understood: 'clear', questions: [] };
+        return happy(role, call, s);
+      });
+      const id = await startOn('billing');
+      const one = await atGate(id, 'answers');
+      expect(one.foundation).toMatchObject({ confidence: 55, understood: 'round 1', rounds: 1, step: 'interview' });
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'first answer' }] }).expect(200);
+      const two = await atGate(id, 'answers');
+      expect(two.foundation).toMatchObject({ confidence: 72, rounds: 2, step: 'interview' });
+      expect(two.foundation.questions[0].text).toBe('Question of round 2?');
+      expect(two.foundation.qa).toEqual([{ question: 'Question of round 1?', answer: 'first answer' }]); // answers accumulate
+      expect(mock.prompts.at(-1)).toContain('first answer'); // the agent read them before asking again
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'second answer' }] }).expect(200);
+      const business = await atGate(id, 'review'); // 93 % sure: the interview ended by itself
+      expect(business.foundation.draft.kind).toBe('business');
+      expect(business.foundation).toMatchObject({ confidence: 93, step: 'business' });
+      expect(business.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: '93% sure' });
+      expect(mock.calls.interview).toBe(3);
+      expect(mock.prompts.filter((p) => p.includes('second answer')).length).toBeGreaterThan(0);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('the founder can continue to the next step at any round, without reaching 90%', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 40, understood: 'unclear', questions: [{ text: 'Q?', why: 'w' }] } : happy(role, call, s)));
+      const id = await startOn('billing');
+      await atGate(id, 'answers');
+      await act(id, 'answers', { answers: [], done: true }).expect(200);
+      const business = await atGate(id, 'review');
+      expect(business.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: 'continued at 40%' });
+      expect(mock.calls.interview).toBe(1); // it did not ask again
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('a model that never reaches 90% is stopped after the round limit', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 30, understood: 'never sure', questions: [{ text: `Q${call}?`, why: 'w' }] } : happy(role, call, s)));
+      const id = await startOn('billing');
+      for (let round = 1; round <= 7; round++) {
+        await atGate(id, 'answers');
+        await act(id, 'answers', { answers: [{ id: 'q1', text: `a${round}` }] }).expect(200);
+      }
+      const business = await atGate(id, 'review'); // the 8th round ends the interview
+      expect(business.stages[0]).toMatchObject({ label: 'Interview', state: 'done', meta: '30% sure' });
+      expect(mock.calls.interview).toBe(8);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('the approved design keeps its screens with the project, and the document view returns them', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      const id = await startOn('forger');
+      for (const kind of ['business', 'authenticity']) {
+        const g = await atGate(id, 'review');
+        expect(g.foundation.draft.kind).toBe(kind);
+        await act(id, 'approve').expect(200);
+      }
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      const list = (await http().get('/api/projects/forger/documents').expect(200)).body;
+      const design = list.find((d: { kind: string }) => d.kind === 'design');
+      expect(design).toMatchObject({ screenCount: 2, version: 1 });
+      expect(design).not.toHaveProperty('screens'); // the list stays light
+      const one = (await http().get(`/api/projects/forger/documents/${design.id}`).expect(200)).body;
+      expect(one.screens.map((x: { name: string }) => x.name)).toEqual(['Check-in', 'Rooms']);
+      await waitFor(id, 'waiting');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('screens drawn with scripts, handlers or external loads are made inert before anyone sees them', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'mockups') return { screens: [{ name: 'Evil', html: '<h1 onclick="x()">Check-in</h1><script>fetch("https://evil.example")</script><img src="https://evil.example/p.png"><a href="javascript:alert(1)">go on</a>' }] };
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      const design = await atGate(id, 'review');
+      const html = design.foundation.draft.screens[0].html as string;
+      expect(html).toContain('Check-in');
+      for (const bad of ['<script', 'onclick', 'evil.example', 'javascript:']) expect(html).not.toContain(bad);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('when the screens cannot be drawn the design still goes to review, flagged, and sending it back tries again', async () => {
+      let drawn = 0;
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'mockups' && ++drawn === 1) throw new Error('unusable answer');
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      const first = await atGate(id, 'review');
+      expect(first.foundation.draft).toMatchObject({ kind: 'design', screensFailed: true });
+      expect(first.foundation.draft).not.toHaveProperty('screens');
+      await act(id, 'reject', { reason: 'Draw the screens' }).expect(200);
+      const second = await atGate(id, 'review');
+      expect(second.foundation.draft.screens).toHaveLength(2);
+      expect(second.foundation.draft).not.toHaveProperty('screensFailed');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    describe('resuming a run', () => {
+    const approveToDev = async () => {
+      const id = await toGate();
+      await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+      return id;
+    };
+
+    it('a run that failed in Dev continues from Dev with the approved plan, in the same run', async () => {
+      let dev = 0;
+      reset((role, call, s) => {
+        if (role === 'dev' && ++dev === 1) throw new Error('provider exploded');
+        return happy(role, call, s);
+      });
+      const id = await approveToDev();
+      const failed = await waitFor(id, 'failed');
+      expect(failed.stages.find((s: { label: string }) => s.label === 'Dev')).toMatchObject({ note: { text: 'failed' } });
+      const architectCalls = mock.calls.architect;
+      const resumed = (await http().post(`/api/runs/${id}/resume`).send({}).expect(200)).body;
+      expect(resumed).toMatchObject({ id, status: 'running', stage: 'Dev', notice: 'Resumed: Dev starts again from the approved plan.' });
+      const done = await waitFor(id, 'done');
+      expect(done.result).toBeTruthy();
+      expect(mock.calls.architect).toBe(architectCalls); // the plan was not made again
+      expect(dev).toBe(2);
+      await http().post(`/api/runs/${id}/resume`).send({}).expect(409); // a finished run cannot be resumed
+    });
+
+    it('a run that failed in a foundation agent continues from that agent, keeping the interview answers', async () => {
+      let business = 0;
+      reset((role, call, s) => {
+        if (role === 'interview') return call === 1 ? { confidence: 50, questions: [{ text: 'Who?', why: 'w' }] } : { confidence: 95, questions: [] };
+        if (role === 'business' && ++business === 1) throw new Error('unusable');
+        return happy(role, call, s);
+      });
+      const id = await startOn('billing');
+      await atGate(id, 'answers');
+      await act(id, 'answers', { answers: [{ id: 'q1', text: 'receptionists' }] }).expect(200);
+      const failed = await waitFor(id, 'failed');
+      expect(failed.notice).toMatch(/^The Business agent could not finish/);
+      const resumed = (await http().post(`/api/runs/${id}/resume`).send({}).expect(200)).body;
+      expect(resumed).toMatchObject({ status: 'running', stage: 'Business' });
+      const review = await atGate(id, 'review');
+      expect(review.foundation.draft.kind).toBe('business');
+      expect(review.foundation.qa).toEqual([{ question: 'Who?', answer: 'receptionists' }]); // nothing asked twice
+      expect(mock.calls.interview).toBe(2);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('a cancelled run waiting for answers comes back to the same questions, and one cancelled at the plan gate to the plan gate', async () => {
+      const asking = await startOn('billing');
+      const gate = await atGate(asking, 'answers');
+      await http().post(`/api/runs/${asking}/cancel`).send({}).expect(200);
+      await pipeline.whenIdle();
+      const callsBefore = mock.calls.interview;
+      const back = (await http().post(`/api/runs/${asking}/resume`).send({}).expect(200)).body;
+      expect(back).toMatchObject({ status: 'waiting', stage: 'Interview questions' });
+      expect(back.foundation.questions).toEqual(gate.foundation.questions);
+      expect(mock.calls.interview).toBe(callsBefore); // no model call: it just waits again
+      await act(asking, 'answers', { answers: [], done: true }).expect(200); // and it works from there
+      await atGate(asking, 'review');
+      await http().post(`/api/runs/${asking}/cancel`).send({}).expect(200);
+
+      const planned = await toGate();
+      await http().post(`/api/runs/${planned}/cancel`).send({}).expect(200);
+      const planBack = (await http().post(`/api/runs/${planned}/resume`).send({}).expect(200)).body;
+      expect(planBack).toMatchObject({ status: 'waiting', stage: 'Approval gate' });
+      expect(planBack.plan).toBeTruthy();
+      expect(mock.calls.dev).toBe(0); // it did not start Dev by itself
+      await http().post(`/api/runs/${planned}/approve`).send({}).expect(200);
+      await waitFor(planned, 'done');
+    });
+
+    it('a run that was working when the server restarted can be resumed', async () => {
+      const id = await toGate();
+      await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+      await waitFor(id, 'done');
+      await db.insert(runs).values({ teamId: g.teamId, id: 'run-resumable', projectId: 'client-portal', request: 'Add a thing', status: 'running', stage: 'Architect', branch: 'forger/run-resumable', personaName: 'p', startedBy: 'u', startedAt: new Date(), stages: [{ label: 'Architect', state: 'current', meta: 'running' }, { label: 'Approve plan', state: 'pending' }, { label: 'Dev', state: 'pending' }, { label: 'QA', state: 'pending' }, { label: 'Review', state: 'pending' }], models: { architect: 'gemini-3.5-flash-lite', dev: 'gemini-3.5-flash-lite', qa: 'gemini-3.5-flash-lite', review: 'gemini-3.5-flash-lite' }, artifacts: { personaId: 'enterprise-saas', workMs: 0, senders: [], graphSaved: [] } });
+      await pipeline.recoverInterrupted();
+      const failed = await get('run-resumable');
+      expect(failed).toMatchObject({ status: 'failed' });
+      expect(failed.notice).toContain('Resume it to continue');
+      await http().post('/api/runs/run-resumable/resume').send({}).expect(200);
+      const gateRun = await waitFor('run-resumable', 'waiting');
+      expect(gateRun.plan).toBeTruthy(); // the Architect ran again and the run is at its approval gate
+    });
+
+    it('two resumes at once: one 200, one 409', async () => {
+      reset((role, call, s) => {
+        if (role === 'architect') throw new Error('boom');
+        return happy(role, call, s);
+      });
+      const id = await startOn('client-portal');
+      await waitFor(id, 'failed');
+      reset();
+      const [a, b] = await Promise.all([http().post(`/api/runs/${id}/resume`).send({}), http().post(`/api/runs/${id}/resume`).send({})]);
+      expect([a.status, b.status].sort((x, y) => x - y)).toEqual([200, 409]);
+      await waitFor(id, 'waiting');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
     });
   });
 
@@ -615,7 +868,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     await db.insert(runs).values({ ...row!, id: orphan, status: 'running', stage: 'QA', stages: [...row!.stages.slice(0, 3), { label: 'QA', state: 'current', meta: 'running' }, row!.stages[4]!] });
     expect(await pipeline.recoverInterrupted()).toBeGreaterThanOrEqual(1);
     const run = await get(orphan);
-    expect(run).toMatchObject({ status: 'failed', stage: 'Failed', notice: 'The server restarted while this run was in progress.' });
+    expect(run).toMatchObject({ status: 'failed', stage: 'Failed', notice: expect.stringContaining('The server restarted while this run was in progress.') });
     expect((await get(waiting)).status).toBe('waiting');
     expect((await get('run-141')).status).toBe('running'); // a seeded demo run has no stored models: not ours to recover
     expect(await pipeline.recoverInterrupted()).toBe(0); // nothing left to recover

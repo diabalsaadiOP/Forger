@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
-import type { RunArtifacts, RunStage, RunStatus } from './runs.types.js';
+import { INTERVIEW_LABEL, KIND_LABEL, markStage, stageText } from '../pipeline/foundation-flow.js';
+import type { FoundationState, RunArtifacts, RunStage, RunStatus } from './runs.types.js';
 
 export type RunTransition = {
   status: RunStatus;
@@ -8,6 +9,8 @@ export type RunTransition = {
   notice: string | null;
   /** Set by the foundation gates, which also change the run's stored state. */
   artifacts?: RunArtifacts;
+  /** Set when resuming a build: Dev starts again from the approved plan. */
+  attempts?: number;
 };
 type Current = { status: RunStatus; stages: RunStage[] };
 
@@ -78,4 +81,67 @@ export function waitingStages(architectMeta?: string): RunStage[] {
     pending('QA'),
     pending('Review'),
   ];
+}
+
+export type ResumePhase = 'plan' | 'build' | 'gate';
+
+const stepLabel = (step: FoundationState['step']) => (step === 'interview' ? INTERVIEW_LABEL : step === 'done' ? 'Architect' : KIND_LABEL[step]);
+
+/**
+ * A failed or cancelled run goes back to where it stopped, so the founder never has to start over:
+ * - it was waiting at a gate (cancelled there): it waits at that gate again, with the same questions, draft or plan;
+ * - it never got a plan (the workflow or the Architect stopped): that step runs again from the stored state;
+ * - the plan was approved (Dev, QA or Review stopped): Dev starts again from the approved plan, in a fresh workspace.
+ * `phase` says which worker to launch ('gate' needs none).
+ */
+export function resume(run: { status: RunStatus; stages: RunStage[]; artifacts: RunArtifacts | null }): RunTransition & { phase: ResumePhase } {
+  assertStatus(run.status, ['failed', 'cancelled']);
+  const art = run.artifacts;
+  const fnd = art?.foundation;
+  const failed = run.stages.find((s) => s.note?.text === 'failed')?.label;
+
+  if (fnd?.gate && ((fnd.gate === 'answers' && fnd.questions?.length) || (fnd.gate === 'review' && fnd.draft))) {
+    return {
+      phase: 'gate',
+      status: 'waiting',
+      stage: stageText(fnd.step, fnd.gate),
+      stages: markStage(run.stages, stepLabel(fnd.step), { state: 'gate', note: { text: 'You', tone: 'warn' } }),
+      notice: null,
+    };
+  }
+
+  const hasPlan = Boolean(art?.plan);
+  if (!hasPlan) {
+    const label = failed ?? (fnd && fnd.step !== 'done' ? stepLabel(fnd.step) : 'Architect');
+    return {
+      phase: 'plan',
+      status: 'running',
+      stage: label,
+      stages: markStage(run.stages, label, { state: 'current', meta: 'resuming' }),
+      notice: `Resumed at ${label}.`,
+    };
+  }
+
+  const approved = run.stages.find((s) => s.label === 'Approve plan')?.state === 'done';
+  if (!approved) {
+    return {
+      phase: 'gate',
+      status: 'waiting',
+      stage: 'Approval gate',
+      stages: markStage(run.stages, 'Approve plan', { state: 'gate', note: { text: 'You', tone: 'warn' } }),
+      notice: null,
+    };
+  }
+
+  // the build restarts clean: nothing from the failed attempt (its patch, its QA, its review) is kept as if it had finished
+  const { sandbox: _s, patch: _p, qa: _q, review: _r, patchText: _t, patchTruncated: _tt, branchPushed: _b, mode: _m, fallbackNotice: _f, ...keep } = art!;
+  return {
+    phase: 'build',
+    status: 'running',
+    stage: 'Dev',
+    stages: run.stages.map((s): RunStage => (s.label === 'Dev' ? { label: 'Dev', state: 'current', meta: 'resuming' } : ['QA', 'Review'].includes(s.label) ? { label: s.label, state: 'pending' } : s)),
+    notice: 'Resumed: Dev starts again from the approved plan.',
+    artifacts: { ...keep, senders: [] },
+    attempts: 0,
+  };
 }

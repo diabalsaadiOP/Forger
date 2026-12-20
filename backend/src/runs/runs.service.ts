@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { INTERVIEW_PERSONA, PERSONA_WRITER, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, PERSONA_WRITER, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -11,7 +11,7 @@ import { PipelineService } from '../pipeline/pipeline.service.js';
 import { RunGraph } from '../pipeline/run-graph.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { answerFoundation, approveFoundation, foundationGate, rejectFoundation } from './foundation-state.js';
-import { approve, cancel, reject, startStages, type RunTransition } from './run-state.js';
+import { approve, cancel, reject, resume, startStages, type ResumePhase, type RunTransition } from './run-state.js';
 import { runCounters, runs } from './runs.schema.js';
 import type { StartRun } from './runs.schemas.js';
 import type { RunDetail, RunSummary } from './runs.types.js';
@@ -180,16 +180,29 @@ export class RunsService {
     return detail;
   }
 
+  /** A failed or cancelled run continues where it stopped (see `resume` in run-state.ts); it does not start a new run. */
+  async resume(id: string) {
+    const launch = { phase: 'gate' as ResumePhase }; // set inside the transition: a plain variable would be narrowed away
+    const detail = await this.transition(id, (r) => {
+      const t = resume(r);
+      launch.phase = t.phase;
+      return { status: t.status, stage: t.stage, stages: t.stages, notice: t.notice, ...(t.artifacts ? { artifacts: t.artifacts } : {}), ...(t.attempts !== undefined ? { attempts: t.attempts } : {}) };
+    });
+    if (launch.phase === 'plan') this.pipeline.launchPlan(this.teamId, id);
+    else if (launch.phase === 'build') this.pipeline.launchBuild(this.teamId, id);
+    return detail;
+  }
+
   /** The founder answers the interview questions (any may be "I don't know"); the workflow goes on. */
-  async answer(id: string, answers: { id: string; text: string }[]) {
-    const detail = await this.transition(id, (r) => answerFoundation(r, answers));
+  async answer(id: string, answers: { id: string; text: string }[], done: boolean) {
+    const detail = await this.transition(id, (r) => answerFoundation(r, answers, done));
     this.pipeline.launchPlan(this.teamId, id);
     return detail;
   }
 
   /** Approves the document at the gate: it becomes the project's current version of that document, then the workflow goes on. */
   private async approveDocument(id: string) {
-    let approved: { kind: 'business' | 'authenticity' | 'design'; title: string; content: string } | undefined;
+    let approved: { kind: FoundationKind; title: string; content: string; screens?: { name: string; html: string }[] | undefined } | undefined;
     const detail = await this.transition(id, (r) => {
       const t = approveFoundation(r, this.current.user.name);
       approved = t.approved;
@@ -197,7 +210,7 @@ export class RunsService {
     });
     const row = await this.row(id);
     // shortcut: the approval and the stored document are two writes, not one transaction; an error here is logged and the next run sees the old document
-    if (approved) await this.docs.saveFoundation(this.teamId, row.projectId, approved.kind, approved.title, approved.content).catch((e: unknown) => this.logger.error(`Approved ${approved!.kind} document of ${id} not stored: ${e instanceof Error ? e.message : String(e)}`));
+    if (approved) await this.docs.saveFoundation(this.teamId, row.projectId, approved.kind, approved.title, approved.content, approved.screens).catch((e: unknown) => this.logger.error(`Approved ${approved!.kind} document of ${id} not stored: ${e instanceof Error ? e.message : String(e)}`));
     if (approved?.kind === 'authenticity') await this.deriveProjectPersona(row.projectId, approved.content);
     this.pipeline.launchPlan(this.teamId, id);
     return detail;

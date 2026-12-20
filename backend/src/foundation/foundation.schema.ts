@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 /**
@@ -15,6 +15,8 @@ export const projectDocs = pgTable(
     title: text('title').notNull(),
     content: text('content').notNull(),
     version: integer('version').notNull().default(1),
+    /** Design only: the approved screens, as inert HTML documents. */
+    screens: jsonb('screens').$type<{ name: string; html: string }[]>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

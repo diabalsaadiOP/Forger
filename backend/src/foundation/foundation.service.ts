@@ -4,7 +4,7 @@ import { and, asc, count, eq, sql } from 'drizzle-orm';
 import type { DocKind, FoundationKind, ProjectDocRecord, ProjectDocs } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
-import { cleanName, extractText } from './extract-text.js';
+import { MAX_DOC_CHARS, cleanName, extractText } from './extract-text.js';
 import { projectDocs } from './foundation.schema.js';
 
 export const MAX_UPLOADS_PER_PROJECT = 30;
@@ -23,6 +23,7 @@ const toRecord = (r: typeof projectDocs.$inferSelect): ProjectDocRecord => ({
   content: r.content,
   status: r.kind === 'upload' ? 'none' : 'approved',
   version: r.version,
+  ...(r.screens?.length ? { screens: r.screens } : {}),
   updatedAt: r.updatedAt,
 });
 /** A first-lines summary for graph search: the model cites the title, the summary says what it holds. */
@@ -56,7 +57,17 @@ export class FoundationService implements ProjectDocs {
   async upload(teamId: string, projectId: string, rawName: string, bytes: Uint8Array): Promise<ProjectDocRecord> {
     const name = cleanName(rawName);
     if (!name) throw new BadRequestException('The file needs a name.');
-    const content = await extractText(name, bytes);
+    return this.store(teamId, projectId, name, await extractText(name, bytes));
+  }
+
+  /** A note written by Forger (for example findings saved from a chat): stored like an upload, with the same limits. */
+  async addNote(teamId: string, projectId: string, title: string, content: string): Promise<ProjectDocRecord> {
+    const name = cleanName(title) || 'Note';
+    return this.store(teamId, projectId, name, content.replace(/\0/g, '').trim().slice(0, MAX_DOC_CHARS));
+  }
+
+  private async store(teamId: string, projectId: string, name: string, content: string): Promise<ProjectDocRecord> {
+    if (!content) throw new BadRequestException('The note is empty.');
     const [{ n }] = await this.db
       .select({ n: count() })
       .from(projectDocs)
@@ -81,14 +92,14 @@ export class FoundationService implements ProjectDocs {
     await this.graphWrite(`document ${id}`, () => this.graph.write(teamId, DELETE_DOC, { id: this.nodeId(projectId, id) }));
   }
 
-  async saveFoundation(teamId: string, projectId: string, kind: FoundationKind, title: string, content: string): Promise<ProjectDocRecord> {
+  async saveFoundation(teamId: string, projectId: string, kind: FoundationKind, title: string, content: string, screens?: { name: string; html: string }[]): Promise<ProjectDocRecord> {
     const [row] = await this.db
       .insert(projectDocs)
-      .values({ teamId, projectId, kind, title: title.slice(0, 120), content })
+      .values({ teamId, projectId, kind, title: title.slice(0, 120), content, screens: screens ?? null })
       .onConflictDoUpdate({
         target: [projectDocs.teamId, projectDocs.projectId, projectDocs.kind],
         targetWhere: sql`${projectDocs.kind} <> 'upload'`,
-        set: { title: title.slice(0, 120), content, version: sql`${projectDocs.version} + 1`, updatedAt: new Date() },
+        set: { title: title.slice(0, 120), content, screens: screens ?? null, version: sql`${projectDocs.version} + 1`, updatedAt: new Date() },
       })
       .returning();
     const record = toRecord(row!);

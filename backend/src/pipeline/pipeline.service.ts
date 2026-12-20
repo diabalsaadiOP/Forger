@@ -4,12 +4,12 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, type FoundationKind, type ProjectDocs, type ProjectLookup, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
+import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
 import type { FoundationState, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
-import { runBusiness, runDesign, runInterview, runAuthenticity, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
-import { INTERVIEW_LABEL, KIND_LABEL, MAX_INTERVIEW_ROUNDS, chooseKinds, foundationStages, foundationText, markStage, nextStep, stageText } from './foundation-flow.js';
+import { CONFIDENT, runResearch, runBusiness, runDesign, runInterview, runAuthenticity, runMockups, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
+import { INTERVIEW_LABEL, KIND_LABEL, MAX_FOLLOW_UPS, MAX_INTERVIEW_ROUNDS, chooseKinds, foundationStages, foundationText, markStage, nextStep, stageText } from './foundation-flow.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
 import { graphSearchTool, runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
 import { HostGit } from '../sandbox/host-git.js';
@@ -29,7 +29,7 @@ const STAGE_OF: Record<RunRole, string> = {
   qa: 'QA',
   review: 'Review',
 };
-const RESTART_NOTICE = 'The server restarted while this run was in progress.';
+const RESTART_NOTICE = 'The server restarted while this run was in progress. Resume it to continue where it stopped.';
 
 /** Thrown inside a worker when the run was cancelled or changed under it: stop quietly. */
 class Stop extends Error {}
@@ -101,6 +101,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(REPO_CREDENTIALS) private readonly credentials: RepoCredentials,
     @Inject(USAGE_RECORDER) private readonly usage: UsageRecorder,
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
+    @Inject(WEB_SEARCH) private readonly search: WebSearch,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
@@ -300,7 +301,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             this.logger.warn(`Foundation triage failed for ${row.id}, no foundation changes: ${error instanceof Error ? error.message : String(error)}`); // a failed triage never blocks a run
           }
         }
-        const { kinds, interview } = chooseKinds(have, triage, interviewPersona);
+        const { kinds, interview } = chooseKinds(have, triage, interviewPersona, this.search.available());
         const reason = interviewPersona && !firstRun
           ? 'You chose the interview-based persona: Forger interviews you and rewrites the Authenticity document and the persona from your answers.'
           : firstRun
@@ -310,8 +311,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             : triage
               ? `${triage.complexity} change: ${triage.reason} The approved documents still apply.`
               : 'The approved documents still apply.';
+        const reasonFull = interview && !this.search.available() ? `${reason} Web research is off: no search key is configured.` : reason;
         const first = (interview ? 'interview' : (kinds[0] ?? 'done')) as FoundationState['step'];
-        const next: FoundationState = { kinds, interview, reason, step: first, rounds: 0, qa: [], approved: [] };
+        const next: FoundationState = { kinds, interview, reason: reasonFull, step: first, rounds: 0, qa: [], approved: [] };
         const stages = kinds.length || interview ? [...foundationStages(kinds, interview), ...row.stages.map((s) => (s.label === 'Architect' ? { label: s.label, state: 'pending' as const } : s))] : row.stages;
         await save(next, { stages, stage: first === 'done' ? row.stage : stageText(first), notice: null });
       }
@@ -337,25 +339,50 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           };
 
           if (step === 'interview') {
-            const questions = await this.withRetry(row, signal, () => runInterview(ctx, input));
+            // each round the agent reads all the answers so far and reports how well it understands; it stops at CONFIDENT or when the founder chooses to continue
+            const round = await this.withRetry(row, signal, () => runInterview(ctx, input));
             const rounds = state.rounds + 1;
-            if (!questions.length) {
+            if (round.confidence >= CONFIDENT || !round.questions.length || rounds >= MAX_INTERVIEW_ROUNDS) {
               const after = nextStep(state.kinds, state.approved);
-              await save({ ...state, rounds, step: after }, { stage: after === 'done' ? 'Architect' : stageText(after), stages: markStage(markStage(row.stages, INTERVIEW_LABEL, { state: 'done', meta: 'nothing to ask' }), after === 'done' ? 'Architect' : KIND_LABEL[after], { state: 'current', meta: 'running' }) });
+              const meta = `${round.confidence}% sure`;
+              await save({ ...state, rounds, step: after, confidence: round.confidence, understood: round.understood }, { stage: after === 'done' ? 'Architect' : stageText(after), stages: markStage(markStage(row.stages, INTERVIEW_LABEL, { state: 'done', meta }), after === 'done' ? 'Architect' : KIND_LABEL[after], { state: 'current', meta: 'running' }) });
               continue;
             }
-            await park({ ...state, rounds, questions }, 'answers');
+            await park({ ...state, rounds, questions: round.questions, confidence: round.confidence, understood: round.understood }, 'answers');
             return null;
           }
 
-          let draft: { title: string; content: string; gate?: import('../runs/runs.types.js').AuthGate };
-          if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
-          else if (step === 'design') draft = await this.withRetry(row, signal, () => runDesign(ctx, input));
+          let draft: { title: string; content: string; gate?: import('../runs/runs.types.js').AuthGate; screens?: import('../runs/runs.types.js').Mockup[]; screensFailed?: boolean };
+          if (step === 'research') {
+            if (!this.search.available()) {
+              // the key was removed while the run waited: skip the step, visibly
+              const approved = [...state.approved, 'research' as const];
+              const after = nextStep(state.kinds, approved);
+              await save({ ...state, approved, step: after }, { stage: after === 'done' ? 'Architect' : stageText(after), stages: markStage(markStage(row.stages, KIND_LABEL.research, { state: 'done', meta: 'skipped: no web search' }), after === 'done' ? 'Architect' : KIND_LABEL[after], { state: 'current', meta: 'running' }) });
+              continue;
+            }
+            const found = await this.withRetry(row, signal, () => runResearch(ctx, input, this.search));
+            draft = { title: found.title, content: found.content };
+          } else if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
+          else if (step === 'design') {
+            const doc = await this.withRetry(row, signal, () => runDesign(ctx, input));
+            draft = { ...doc };
+            // the document is drawn as screens the founder can look at; a drawing that fails never blocks the review, sending the draft back tries again
+            try {
+              const screens = await this.withRetry(row, signal, () => runMockups(ctx, { ...input, designDoc: doc.content }));
+              if (screens.length) draft.screens = screens;
+              else draft.screensFailed = true;
+            } catch (error) {
+              if (signal.aborted || error instanceof ProviderUnavailableError) throw error;
+              this.logger.warn(`Screens of ${row.id} could not be drawn: ${error instanceof Error ? error.message : String(error)}`);
+              draft.screensFailed = true;
+            }
+          }
           else {
             const auth = await this.withRetry(row, signal, () => runAuthenticity(ctx, input));
             // the pass rules are computed in code; a draft that does not pass gets one round of follow-up questions about its weakest dimensions
-            if (!auth.gate.passed && state.rounds < MAX_INTERVIEW_ROUNDS && !state.feedback && auth.followUps.length) {
-              await park({ ...state, rounds: state.rounds + 1, questions: auth.followUps }, 'answers');
+            if (!auth.gate.passed && (state.followUps ?? 0) < MAX_FOLLOW_UPS && !state.feedback && auth.followUps.length) {
+              await park({ ...state, followUps: (state.followUps ?? 0) + 1, questions: auth.followUps }, 'answers');
               return null;
             }
             draft = auth;

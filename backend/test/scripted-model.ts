@@ -1,8 +1,8 @@
 import { MockLanguageModelV4 } from 'ai/test';
 
 // A scripted mock model: prepared JSON per role, no network. The role is read from the system prompt.
-export type Role = 'architect' | 'check' | 'dev' | 'qa' | 'review' | 'triage' | 'interview' | 'business' | 'authenticity' | 'design';
-export type Reply = object | { toolCall: { query: string } };
+export type Role = 'architect' | 'check' | 'dev' | 'qa' | 'review' | 'triage' | 'interview' | 'business' | 'authenticity' | 'design' | 'mockups' | 'research';
+export type Reply = object | { toolCall: { query: string }; /** The tool to call (default graph_search). */ tool?: string; /** The final answer after the tool result (default: the plan). */ finalAnswer?: object };
 export type Script = (role: Role, call: number, signal: AbortSignal | undefined) => Reply | Promise<Reply>;
 
 const usage = { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 50, text: 50, reasoning: 0 } };
@@ -40,9 +40,18 @@ export const check = {
 
 // The Business, Authenticity and Design workflow
 export const triageSmall = { complexity: 'small', refresh: [], reason: 'A small change inside what the documents already describe.' };
-export const interviewAsk = { questions: [{ text: 'Who will use this day to day?', why: 'It decides the tone and the screens.' }, { text: 'Which languages must it support?', why: 'It decides the layout direction.' }] };
+export const interviewAsk = { confidence: 60, understood: 'Receptionists, but the language and the legal rules are unclear.', questions: [{ text: 'Who will use this day to day?', why: 'It decides the tone and the screens.' }, { text: 'Which languages must it support?', why: 'It decides the layout direction.' }] };
 export const businessDoc = { title: 'Business documentation', markdown: '# Business\n\n## 1 Product summary\nA hotel desk tool for receptionists.\n\n## 3 Features\n### F-01 Check-in\nF-01-R1 The receptionist can check a guest in.\n' };
 export const designDoc = { title: 'Design document', markdown: '# Design\n\n## 1 Screen list\n- Check-in screen (F-01)\n\n## 3 Style guide\nCalm, paper-like. Primary #1F6FEB.\n' };
+/** A research run: one web_search, then a report citing one real result and one made-up link. */
+export const researchRun = {
+  toolCall: { query: 'Jordan data protection law hotels' },
+  tool: 'web_search',
+  finalAnswer: { title: 'Research', markdown: '# Research\n\n## What we looked for\n- The data law\n\n## Findings\n- Guest data is regulated: see [the law](https://example.gov.jo/pdpl) and [a made-up page](https://invented.example/law). Also https://invented.example/raw.\n\n## Still unknown\n- Retention periods\n' },
+};
+/** The interview once the answers are in: confident, nothing more to ask. */
+export const interviewSure = { confidence: 95, understood: 'Clear enough to write the documents.', questions: [] };
+export const mockupsDoc = { screens: [{ name: 'Check-in', html: '<!doctype html><html><head><style>body{font-family:sans-serif;background:#fff}</style></head><body><h1>Check-in</h1><p>Guest list</p></body></html>' }, { name: 'Rooms', html: '<!doctype html><html><body><h1>Rooms</h1><p>Room 101 · free</p></body></html>' }] };
 /** An authenticity draft: every dimension scored `score`, with `evidence` (none = assumptions). */
 export const authenticityDraft = (score = 2, evidence: string | undefined = 'brief.md', over: object = {}) => ({
   dimensions: Array.from({ length: 16 }, (_, i) => ({ id: i + 1, summary: `Dimension ${i + 1} is specific`, always: [`ALWAYS ${i + 1}`], never: [`NEVER ${i + 1}`], score, ...(evidence ? { evidence } : {}) })),
@@ -53,8 +62,8 @@ export const authenticityDraft = (score = 2, evidence: string | undefined = 'bri
 });
 
 /** Happy path for every role; override single roles by spreading. */
-export const happy: Script = (role) =>
-  ({ architect: plan, check, dev: patch, qa: qaPass, review: reviewOk, triage: triageSmall, interview: interviewAsk, business: businessDoc, authenticity: authenticityDraft(), design: designDoc })[role];
+export const happy: Script = (role, call) =>
+  ({ architect: plan, check, dev: patch, qa: qaPass, review: reviewOk, triage: triageSmall, interview: call === 1 ? interviewAsk : interviewSure, research: researchRun, business: businessDoc, authenticity: authenticityDraft(), design: designDoc, mockups: mockupsDoc })[role];
 
 function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
   const system = prompt
@@ -62,7 +71,7 @@ function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
     .map((m) => String(m.content))
     .join('\n');
   if (system.includes('You check a plan against a persona')) return 'check';
-  const names = { architect: 'Architect', dev: 'Dev', qa: 'QA', review: 'Review', triage: 'Triage', interview: 'Interview', business: 'Business', authenticity: 'Authenticity', design: 'Design' } as const;
+  const names = { architect: 'Architect', dev: 'Dev', qa: 'QA', review: 'Review', triage: 'Triage', interview: 'Interview', business: 'Business', authenticity: 'Authenticity', design: 'Design', mockups: 'Mockups', research: 'Researcher' } as const;
   for (const role of Object.keys(names) as (keyof typeof names)[]) {
     if (system.includes(`Role: ${names[role]}.`)) return role;
   }
@@ -71,7 +80,7 @@ function roleOf(prompt: readonly { role: string; content: unknown }[]): Role {
 
 /** `calls` counts model calls per role. Call `script` to throw (a model error) or wait on the abort signal. */
 export function scriptedModel(getScript: () => Script) {
-  const zero = (): Record<Role, number> => ({ architect: 0, check: 0, dev: 0, qa: 0, review: 0, triage: 0, interview: 0, business: 0, authenticity: 0, design: 0 });
+  const zero = (): Record<Role, number> => ({ architect: 0, check: 0, dev: 0, qa: 0, review: 0, triage: 0, interview: 0, business: 0, authenticity: 0, design: 0, mockups: 0, research: 0 });
   const calls = zero();
   const prompts: string[] = [];
   /** The tool names each role was offered on each call, to prove who can use what. */
@@ -86,13 +95,13 @@ export function scriptedModel(getScript: () => Script) {
         const alreadyCalled = options.prompt.some((m) => m.role === 'tool');
         if (!alreadyCalled) {
           return {
-            content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'graph_search', input: JSON.stringify(reply.toolCall) }],
+            content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: reply.tool ?? 'graph_search', input: JSON.stringify(reply.toolCall) }],
             finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
             usage,
             warnings: [],
           };
         }
-        return { content: [{ type: 'text', text: JSON.stringify(plan) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
+        return { content: [{ type: 'text', text: JSON.stringify(reply.finalAnswer ?? plan) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
       }
       return { content: [{ type: 'text', text: JSON.stringify(reply) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
     },

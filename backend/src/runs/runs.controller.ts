@@ -52,13 +52,20 @@ export class RunsController {
   @Post('runs/:id/answers')
   @HttpCode(200)
   answer(@Param('id', { schema: idSchema }) id: string, @Body({ schema: answersSchema }) body: Answers) {
-    return this.runs.answer(id, body.answers);
+    return this.runs.answer(id, body.answers, body.done ?? false);
   }
 
   @Post('runs/:id/reject')
   @HttpCode(200)
   reject(@Param('id', { schema: idSchema }) id: string, @Body({ schema: rejectSchema }) body: { reason: string }) {
     return this.runs.reject(id, body.reason);
+  }
+
+  /** Continues a failed or cancelled run where it stopped. 409 for a run that is waiting, running or done. */
+  @Post('runs/:id/resume')
+  @HttpCode(200)
+  resume(@Param('id', { schema: idSchema }) id: string) {
+    return this.runs.resume(id);
   }
 
   @Post('runs/:id/cancel')

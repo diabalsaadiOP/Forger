@@ -31,7 +31,11 @@ function working(stages: RunStage[], step: FoundationState['step'], meta: string
 }
 
 /** Answers to the interview questions (any question may be answered "I don't know"). */
-export function answerFoundation(run: Current, answers: { id: string; text: string }[]): FoundationTransition {
+/**
+ * Answers to the questions. During the Interview the workflow asks again (the agent re-reads all the answers) unless `done`: the founder chose
+ * to continue to the next step. A follow-up from the Authenticity gate always goes straight back to that document.
+ */
+export function answerFoundation(run: Current, answers: { id: string; text: string }[], done = false): FoundationTransition {
   const { artifacts, state } = need(run, 'answers');
   const questions = state.questions ?? [];
   const known = new Set(questions.map((q) => q.id));
@@ -39,10 +43,9 @@ export function answerFoundation(run: Current, answers: { id: string; text: stri
   if (bad) throw new BadRequestException(`There is no question "${bad.id}".`);
   const byId = new Map(answers.map((a) => [a.id, a.text.trim().slice(0, MAX_ANSWER)]));
   const qa = [...state.qa, ...questions.map((q) => ({ question: q.text, answer: byId.get(q.id) || "I don't know." }))];
-  // after the first interview the workflow moves to the first document; a follow-up from the Authenticity gate goes back to it
-  const step = state.step === 'interview' ? nextStep(state.kinds, state.approved) : state.step;
-  let stages = state.step === 'interview' ? markStage(run.stages, INTERVIEW_LABEL, { state: 'done', meta: `${questions.length} answered` }) : run.stages;
-  stages = working(stages, step, 'running');
+  const leaving = state.step === 'interview' && done;
+  const step = leaving ? nextStep(state.kinds, state.approved) : state.step;
+  const stages = working(leaving ? markStage(run.stages, INTERVIEW_LABEL, { state: 'done', meta: `continued at ${state.confidence ?? '?'}%` }) : run.stages, step, state.step === 'interview' && !done ? 'reviewing answers' : 'running');
   const rest = without(state, 'gate', 'questions');
   return { status: 'running', stage: stageText(step), stages, notice: null, artifacts: { ...artifacts, foundation: { ...rest, step, qa } } };
 }

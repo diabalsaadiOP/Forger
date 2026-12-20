@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
   PROJECT_VIEW,
+  PROJECT_DOCS,
   SETTINGS_READER,
+  WEB_SEARCH,
   type ModelOption,
+  type ProjectDocs,
   type ProjectView,
   type ProjectViewReader,
   type RoleSetup,
   type SettingsReader,
+  type WebSearch,
 } from '../contracts/services.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -29,6 +33,8 @@ export type ChatThread = {
   defaultRole: 'architect';
   defaultModelId: string;
   toolsLine: string;
+  /** Whether the user can allow a web search for a message (a search key is configured). */
+  webSearch: { available: boolean };
   messages: ChatMessage[];
 };
 
@@ -65,6 +71,8 @@ export class ChatService {
     @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
     @Inject(REPLY_GENERATOR) private readonly replies: ReplyGenerator,
     private readonly models: ModelRegistry,
+    @Optional() @Inject(PROJECT_DOCS) private readonly docs?: ProjectDocs,
+    @Optional() @Inject(WEB_SEARCH) private readonly web?: WebSearch,
   ) {}
 
   get teamId() {
@@ -98,6 +106,7 @@ export class ChatService {
       defaultRole: 'architect',
       defaultModelId,
       toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
+      webSearch: { available: this.web?.available() ?? false },
       messages: rows.map(toMessage),
     };
   }
@@ -117,6 +126,7 @@ export class ChatService {
     const model = models.find((m) => m.id === body.modelId);
     if (!model) throw new BadRequestException(`Unknown model ${body.modelId} for this project`);
     if (body.conversationId) await this.conversationOf(teamId, projectId, body.conversationId); // 404 before the stream opens
+    this.assertWebSearch(body.webSearch);
     // 400 for a model that is not connected, 503 when the key is missing: both before the stream opens.
     this.models.assertConnected(body.modelId);
     this.models.languageModel(body.modelId);
@@ -147,7 +157,7 @@ export class ChatService {
       text: body.text,
       speaker,
       signal,
-      generate: (history) => this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal, teamId, project, history }),
+      generate: (history) => this.replies.generate({ text: body.text, role: body.role, modelId: body.modelId, signal, teamId, project, history, ...(body.webSearch ? { webSearch: true } : {}) }),
     });
   }
 
@@ -222,6 +232,35 @@ export class ChatService {
       .orderBy(desc(messages.position))
       .limit(20);
     return rows.reverse().map((r) => ({ role: r.role as ReplyHistoryMessage['role'], text: r.text }));
+  }
+
+  /** 503 before any stream opens when the user asks for a web search and none is configured. */
+  assertWebSearch(requested: boolean | undefined): void {
+    if (requested && !this.web?.available()) throw new ServiceUnavailableException('Web search is not set up: add TAVILY_API_KEY to backend/.env.');
+  }
+
+  /**
+   * Saves what an answer found into a project's memory, only when the user chooses to: the question, the answer and its sources become a note
+   * on the project (listed with its documents, searchable in chat). 404 for a message or project that is not this team's.
+   */
+  async saveToProject(teamId: string, messageId: string, projectId: string) {
+    if (!this.docs) throw new ServiceUnavailableException('Project memory is not available.');
+    const project = await this.projects.get(teamId, projectId);
+    if (!project) throw new NotFoundException(`Unknown project ${projectId}`);
+    const [answer] = await this.db.select().from(messages).where(and(eq(messages.teamId, teamId), eq(messages.id, messageId), eq(messages.role, 'assistant')));
+    if (!answer) throw new NotFoundException('Message not found.');
+    const [question] = await this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.teamId, teamId), eq(messages.conversationId, answer.conversationId), eq(messages.role, 'user'), sql`${messages.position} < ${answer.position}`))
+      .orderBy(desc(messages.position))
+      .limit(1);
+    const sources = (answer.sources as ChatSource[] | null) ?? [];
+    const lines = sources.map((s) => `${s.n}. ${s.url ? `[${s.title}](${s.url})` : `${s.title} (${s.kind}${s.projectName ? `, ${s.projectName}` : ''})`}${s.cited ? '' : ' (consulted, not cited)'}`);
+    const title = `Chat note: ${(question?.text ?? answer.text).replace(/\s+/g, ' ').slice(0, 80)}`;
+    const content = [`# ${title}`, `Saved from a chat on ${new Date().toISOString().slice(0, 10)}.`, '', '## Question', question?.text ?? '(not found)', '', '## Answer', answer.text, ...(lines.length ? ['', '## Sources', ...lines] : [])].join('\n');
+    const doc = await this.docs.addNote(teamId, projectId, title, content);
+    return { id: doc.id, title: doc.title, projectId, projectName: project.name };
   }
 
   /** Earlier conversations of a project (or of the workspace when `projectId` is null), newest first. */

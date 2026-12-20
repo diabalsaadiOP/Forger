@@ -11,6 +11,8 @@ export const envSchema = z.object({
   NEO4J_DATABASE: z.string().min(1),
   // Optional so the app and its tests boot without it; AI calls answer 503 until it is set.
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1).optional(),
+  // Web search for the Researcher stage (https://tavily.com). Optional: without it the Researcher is switched off and says so.
+  TAVILY_API_KEY: z.string().min(1).optional(),
   // Encrypts stored repo tokens (AES-256-GCM). Optional so the app boots without it; saving a token answers 503 until it is set.
   FORGER_SECRET: z.string().min(32).optional(),
   // The sandbox: a Docker-compatible CLI (`kiri`, `podman` or `docker`) that runs one locked-down container per run.

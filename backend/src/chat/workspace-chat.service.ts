@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CONNECTED_MODELS, DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
-import { PROJECT_LOOKUP, PROJECT_VIEW, USAGE_RECORDER, type ModelOption, type ProjectLookup, type ProjectViewReader, type UsageRecorder } from '../contracts/services.js';
+import { PROJECT_LOOKUP, PROJECT_VIEW, USAGE_RECORDER, WEB_SEARCH, type ModelOption, type ProjectLookup, type ProjectViewReader, type UsageRecorder, type WebSearch } from '../contracts/services.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { buildWorkspacePrompt } from './chat-prompt.js';
 import { SourceCollector } from './chat-sources.js';
@@ -22,6 +22,8 @@ export type WorkspaceChatThread = {
   /** For the scope select. */
   projects: { id: string; name: string }[];
   toolsLine: string;
+  /** Whether the user can allow a web search for a message (a search key is configured). */
+  webSearch: { available: boolean };
 };
 
 export type PreparedWorkspaceSend = { teamId: string; body: WorkspaceSend; scope?: { id: string; name: string }; speaker: string };
@@ -37,6 +39,7 @@ export class WorkspaceChatService {
     @Inject(PROJECT_LOOKUP) private readonly lookup: ProjectLookup,
     @Inject(PROJECT_VIEW) private readonly view: ProjectViewReader,
     @Optional() @Inject(USAGE_RECORDER) private readonly usage?: UsageRecorder,
+    @Optional() @Inject(WEB_SEARCH) private readonly web?: WebSearch,
   ) {}
 
   async thread(conversationId?: string): Promise<WorkspaceChatThread> {
@@ -52,7 +55,8 @@ export class WorkspaceChatService {
       defaultModelId: DEFAULT_MODEL_ID,
       messages: conversation ? await this.chat.messagesOf(teamId, conversation.id) : [],
       projects: projects.map((p) => ({ id: p.id, name: p.name })),
-      toolsLine: `Searches the knowledge graph of ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}. No web search.`,
+      toolsLine: `Searches the knowledge graph of ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}. ${this.web?.available() ? 'Web search only when you allow it for a message.' : 'No web search.'}`,
+      webSearch: { available: this.web?.available() ?? false },
     };
   }
 
@@ -70,6 +74,7 @@ export class WorkspaceChatService {
       scope = { id: project.id, name: project.name };
     }
     if (body.conversationId) await this.chat.conversationOf(teamId, null, body.conversationId); // 404 before the stream opens
+    this.chat.assertWebSearch(body.webSearch); // 503
     this.models.assertConnected(body.modelId); // 400
     this.models.languageModel(body.modelId); // 503 without a key
     const label = CONNECTED_MODELS[body.modelId as keyof typeof CONNECTED_MODELS].split(' · ')[0];
@@ -95,10 +100,10 @@ export class WorkspaceChatService {
     const projectNames = await this.graph.projectNames();
     yield* streamReply({
       model: this.models.languageModel(body.modelId),
-      system: buildWorkspacePrompt({ teamName: this.currentTeam.team.name, projectNames: [...projectNames.values()], scopeName: scope?.name }),
+      system: buildWorkspacePrompt({ teamName: this.currentTeam.team.name, projectNames: [...projectNames.values()], scopeName: scope?.name, webSearch: Boolean(body.webSearch) }),
       history,
       text: body.text,
-      tools: chatTools({ searchGraph: (q, n) => this.graph.searchTeam(q, n, scope?.id), projectNames, listProjects: () => this.listProjects(scope?.id), collector }),
+      tools: chatTools({ searchGraph: (q, n) => this.graph.searchTeam(q, n, scope?.id), projectNames, listProjects: () => this.listProjects(scope?.id), collector, ...(body.webSearch && this.web ? { web: this.web } : {}) }),
       collector,
       signal,
       onUsage: (u) => this.usage?.record({ teamId: this.currentTeam.teamId, projectId: scope?.id ?? null, source: 'chat', model: body.modelId, ...u }),

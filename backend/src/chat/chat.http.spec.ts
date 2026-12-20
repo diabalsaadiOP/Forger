@@ -141,6 +141,7 @@ describe('chat HTTP (real AppModule, test schema, test graph)', () => {
       defaultRole: 'architect',
       defaultModelId: OPUS,
       toolsLine: '7 skills · 2 MCP servers available',
+      webSearch: { available: false },
       messages: [],
     });
   });

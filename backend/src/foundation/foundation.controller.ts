@@ -19,7 +19,8 @@ const view = (d: ProjectDocRecord, withContent: boolean) => ({
   version: d.version,
   chars: d.content.length,
   updatedAt: d.updatedAt.toISOString(),
-  ...(withContent ? { content: d.content } : {}),
+  ...(d.screens?.length ? { screenCount: d.screens.length } : {}),
+  ...(withContent ? { content: d.content, ...(d.screens?.length ? { screens: d.screens } : {}) } : {}),
 });
 
 // Matches frontend/src/lib/api: listDocuments, getDocument, uploadDocument, deleteDocument.

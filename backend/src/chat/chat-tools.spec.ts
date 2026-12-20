@@ -123,3 +123,23 @@ describe('graph_search bounds', () => {
     expect(sources.map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 });
+
+describe('web_search chat tool', () => {
+  const web = (hits: { title: string; url: string; snippet: string }[]) => ({ available: () => true, search: async () => hits });
+
+  it('is only offered when the user allowed a web search, and its results are numbered sources with their own address', async () => {
+    const collector = new SourceCollector();
+    expect(Object.keys(chatTools({ searchGraph: async () => [], projectNames: new Map(), collector }))).toEqual(['graph_search']);
+    const tools = chatTools({ searchGraph: async () => [], projectNames: new Map(), collector, web: web([{ title: 'The law', url: 'https://example.gov.jo/pdpl', snippet: 'Law no. 24' }, { title: 'Bad', url: 'javascript:alert(1)', snippet: 'x' }]) });
+    expect(Object.keys(tools)).toContain('web_search');
+    const out = (await (tools.web_search as any).execute({ query: 'jordan data law' })) as { titles: string[] };
+    expect(out.titles).toEqual(['The law']); // the javascript: result is not a source
+    expect(collector.sources).toMatchObject([{ n: 1, kind: 'web', title: 'The law', url: 'https://example.gov.jo/pdpl', cited: false }]);
+    expect(collector.sources[0]).not.toHaveProperty('href'); // web sources have no internal link
+  });
+
+  it('says so when the search finds nothing', async () => {
+    const tools = chatTools({ searchGraph: async () => [], projectNames: new Map(), collector: new SourceCollector(), web: web([]) });
+    expect(((await (tools.web_search as any).execute({ query: 'nothing here' })) as { note?: string }).note).toContain('found nothing');
+  });
+});

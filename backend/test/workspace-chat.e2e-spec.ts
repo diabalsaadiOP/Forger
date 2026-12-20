@@ -10,13 +10,14 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { ModelRegistry } from '../src/ai/model-registry.js';
 import { AppModule } from '../src/app.module.js';
-import { SETTINGS_READER } from '../src/contracts/services.js';
+import { SETTINGS_READER, WEB_SEARCH } from '../src/contracts/services.js';
 import { Neo4jService } from '../src/graph/neo4j.service.js';
 import * as chatSchema from '../src/chat/chat.schema.js';
 import { conversations, messages } from '../src/chat/chat.schema.js';
 import * as projectsSchema from '../src/projects/projects.schema.js';
 import { projects } from '../src/projects/projects.schema.js';
 import * as runsSchema from '../src/runs/runs.schema.js';
+import * as foundationSchema from '../src/foundation/foundation.schema.js';
 import * as usageSchema from '../src/usage/usage.schema.js';
 import { CurrentTeam } from '../src/session/current-team.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
@@ -62,6 +63,9 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
   let graphDown = false;
   let queue: Step[] = [];
   let registryKey: string | undefined = 'fake-key';
+  // the web search of the chat: off unless a test turns it on; never the real one
+  const web = { on: false, queries: [] as string[], hits: [{ title: 'Personal Data Protection Law', url: 'https://example.gov.jo/pdpl', snippet: 'Law no. 24 of 2023.' }, { title: 'Evil', url: 'javascript:alert(1)', snippet: 'x' }] };
+  const webSearch = { available: () => web.on, search: async (q: string) => (web.queries.push(q), web.hits) };
   const mock = new MockLanguageModelV4({ doStream: async () => queue.shift() ?? answer('no script') });
   const http = () => request(app.getHttpServer());
   const post = (body: object) => sse(http().post('/api/chat').send(body));
@@ -77,7 +81,7 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
     });
 
   beforeAll(async () => {
-    t = await createTestDatabase('wschat', { ...chatSchema, ...projectsSchema, ...runsSchema, ...usageSchema });
+    t = await createTestDatabase('wschat', { ...chatSchema, ...projectsSchema, ...runsSchema, ...usageSchema, ...foundationSchema });
     g = createTestGraph('wschat');
     const graph = {
       read: (...a: Parameters<Neo4jService['read']>) => (graphDown ? Promise.reject(new Error('graph down')) : g.graph.read(...a)),
@@ -99,6 +103,8 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
       .useValue({ counts: async () => ({ skills: 0, mcpServers: 0 }), runTools: async () => ({ skills: { total: 0, team: 0, project: 0 }, mcpServers: [], needsApproval: [] }), personas: async () => [], roleSetups: async () => [], models: async () => [] })
       .overrideProvider(getDrizzleToken())
       .useValue(t.db)
+      .overrideProvider(WEB_SEARCH)
+      .useValue(webSearch)
       .overrideProvider(Neo4jService)
       .useValue(graph)
       .overrideProvider(CurrentTeam)
@@ -127,6 +133,8 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
 
   beforeEach(async () => {
     queue = [];
+    web.on = false;
+    web.queries.length = 0;
     graphDown = false;
     registryKey = 'fake-key';
     mock.doStreamCalls.length = 0;
@@ -149,6 +157,7 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
         { id: 'portal', name: 'Client Portal' },
       ].sort((a, b) => a.name.localeCompare(b.name)),
       toolsLine: expect.stringContaining('2 projects'),
+      webSearch: { available: false },
     });
   });
 
@@ -308,6 +317,54 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
     }
     expect(await t.db.select().from(messages)).toHaveLength(0);
     expect((await http().get('/api/chat/threads').expect(200)).body).toEqual([]); // the list is only this team's workspace conversations
+  });
+
+  it('web search only on the user\'s choice: the tool is not offered otherwise, and asking for it without a key is a 503 that stores nothing', async () => {
+    queue = [answer('no web here')];
+    await post({ modelId: FLASH, text: 'plain question' }).expect(200);
+    expect(JSON.stringify(mock.doStreamCalls[0]!.tools)).not.toContain('web_search');
+    expect((await http().get('/api/chat').expect(200)).body.webSearch).toEqual({ available: false });
+
+    const before = await t.db.select().from(messages);
+    const res = await post({ modelId: FLASH, text: 'search the web', webSearch: true }).expect(503);
+    expect(JSON.stringify(res.body)).toContain('TAVILY_API_KEY');
+    expect(await t.db.select().from(messages)).toHaveLength(before.length);
+  });
+
+  it('with the user\'s choice the answer can use web results: numbered web sources with their own address, no internal link, and bad addresses dropped', async () => {
+    web.on = true;
+    expect((await http().get('/api/chat').expect(200)).body.webSearch).toEqual({ available: true });
+    queue = [call('web_search', { query: 'jordan data protection law' }), answer('Guest data is regulated by the PDPL [1]. Another claim [2].')];
+    const frames = parseSse(((await post({ modelId: FLASH, text: 'what law applies to guest data in Jordan?', webSearch: true }).expect(200)).body as string));
+    expect(JSON.stringify(mock.doStreamCalls[0]!.tools)).toContain('web_search');
+    expect(web.queries).toEqual(['jordan data protection law']);
+    expect(frames.filter((f) => f.event === 'tool_call').map((f) => f.data.name)).toEqual(['web_search']);
+    const done = frames.at(-1)!.data;
+    expect(done.sources).toEqual([{ n: 1, kind: 'web', id: 'https://example.gov.jo/pdpl', title: 'Personal Data Protection Law', summary: 'Law no. 24 of 2023.', url: 'https://example.gov.jo/pdpl', cited: true }]); // the javascript: result never became a source, so [2] was removed
+    expect(done.text).not.toContain('[2]');
+  });
+
+  it('saving to a project is the user\'s choice: the question, answer and sources become a note on that project, only for the team\'s own projects', async () => {
+    web.on = true;
+    queue = [call('web_search', { query: 'jordan data protection law' }), answer('Guest data is regulated by the PDPL [1].')];
+    const done = parseSse(((await post({ modelId: FLASH, text: 'which law applies?', webSearch: true }).expect(200)).body as string)).at(-1)!.data;
+    expect((await http().get('/api/projects/hr-app/documents').expect(200)).body).toEqual([]); // nothing is saved by itself
+
+    const saved = (await http().post(`/api/chat/messages/${done.id}/save`).send({ projectId: 'hr-app' }).expect(201)).body;
+    expect(saved).toMatchObject({ projectId: 'hr-app', projectName: 'HR app', title: 'Chat note: which law applies?' });
+    const docs = (await http().get('/api/projects/hr-app/documents').expect(200)).body;
+    expect(docs).toHaveLength(1);
+    const note = (await http().get(`/api/projects/hr-app/documents/${docs[0].id}`).expect(200)).body;
+    expect(note.content).toContain('## Question\nwhich law applies?');
+    expect(note.content).toContain('Guest data is regulated by the PDPL [1].');
+    expect(note.content).toContain('1. [Personal Data Protection Law](https://example.gov.jo/pdpl)');
+
+    await http().post(`/api/chat/messages/${done.id}/save`).send({ projectId: 'secret-project' }).expect(404); // another team's project
+    await http().post(`/api/chat/messages/${done.id}/save`).send({ projectId: 'nope' }).expect(404);
+    await http().post('/api/chat/messages/nope/save').send({ projectId: 'hr-app' }).expect(404);
+    const userMessage = (await t.db.select().from(messages)).find((m) => m.role === 'user')!;
+    await http().post(`/api/chat/messages/${userMessage.id}/save`).send({ projectId: 'hr-app' }).expect(404); // only an answer can be saved
+    await http().post(`/api/chat/messages/${done.id}/save`).send({}).expect(400);
   });
 
   it('a client that disconnects mid-stream keeps the user message and writes no assistant message', async () => {

@@ -80,10 +80,16 @@ export type RunDetail = {
 export type GroundedQa = { verdict: 'pass' | 'fail' | 'unverified'; headline: string; detail: string; issues: string[]; commands: QaCommand[] };
 
 export type FoundationQuestion = { id: string; text: string; why: string };
+/** One drawn screen: a self-contained, inert HTML document (see pipeline/mockup-html.ts). */
+export type Mockup = { name: string; html: string };
 export type FoundationDraft = {
   kind: FoundationKind;
   title: string;
   content: string;
+  /** Design only: the screens, drawn from the approved style guide, for the founder to look at before approving. */
+  screens?: Mockup[];
+  /** Design only: the screens could not be drawn this time; sending the draft back tries again. */
+  screensFailed?: boolean;
   /** Authenticity only: the pass rules, computed by the pipeline from the scores (not from the model's words). */
   gate?: AuthGate;
 };
@@ -104,8 +110,14 @@ export type FoundationState = {
   /** Why these stages (or none) were chosen. */
   reason: string;
   step: 'interview' | FoundationKind | 'done';
-  /** Question rounds used so far. */
+  /** Interview rounds used so far (each round is a set of questions the founder answered). */
   rounds: number;
+  /** Follow-up rounds the Authenticity gate asked for (at most one). */
+  followUps?: number;
+  /** The interview agent's own confidence (0 to 100) after its latest round; it stops asking at 90 or when the founder continues. */
+  confidence?: number;
+  /** What the interview agent understands so far and what is still unclear. */
+  understood?: string;
   /** Waiting on the founder: `answers` (questions below) or `review` (the draft below). */
   gate?: 'answers' | 'review';
   questions?: FoundationQuestion[];

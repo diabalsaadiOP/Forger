@@ -3,11 +3,15 @@ import type { AuthGate, FoundationState, RunStage } from '../runs/runs.types.js'
 
 // Pure rules of the Business, Authenticity and Design workflow: no model, no database.
 
-export const FOUNDATION_KINDS: FoundationKind[] = ['business', 'authenticity', 'design'];
-export const KIND_LABEL: Record<FoundationKind, string> = { business: 'Business', authenticity: 'Authenticity', design: 'Design' };
+/** The three foundation documents. The Researcher's report (`research`) is a fourth document of the workflow, written only when there is an interview to enrich. */
+export const CORE_KINDS: FoundationKind[] = ['business', 'authenticity', 'design'];
+export const FOUNDATION_KINDS: FoundationKind[] = ['research', 'business', 'authenticity', 'design'];
+export const KIND_LABEL: Record<FoundationKind, string> = { research: 'Research', business: 'Business', authenticity: 'Authenticity', design: 'Design' };
 export const INTERVIEW_LABEL = 'Interview';
-/** The first interview, plus one follow-up when the Authenticity pass rules fail. */
-export const MAX_INTERVIEW_ROUNDS = 2;
+/** The interview keeps asking until the agent is confident or the founder continues; this stops a model that never gets there. */
+export const MAX_INTERVIEW_ROUNDS = 8;
+/** An Authenticity draft that does not pass gets one round of follow-up questions about its weakest dimensions. */
+export const MAX_FOLLOW_UPS = 1;
 export const MAX_QUESTIONS = 6;
 
 /** The 16 dimensions of the OP Authenticity Compass (4 lenses). */
@@ -36,14 +40,18 @@ export const PASS_AVERAGE = 1.5;
 /** Audience, Culture & Values, Language & Script, Trust & Compliance: each must be evidenced for a pass. */
 export const CRITICAL = [1, 3, 6, 12];
 
-/** Complexity of a change decides which stages run again. A project with no foundation always runs all three. */
-export function chooseKinds(have: Set<FoundationKind>, triage: { refresh: FoundationKind[] } | null, interviewPersona = false): { kinds: FoundationKind[]; interview: boolean } {
-  const missing = FOUNDATION_KINDS.filter((k) => !have.has(k));
-  if (missing.length === FOUNDATION_KINDS.length) return { kinds: [...FOUNDATION_KINDS], interview: true }; // the first run of a project
-  // the interview-based persona choice always interviews and rewrites the Authenticity document, which the persona comes from
-  const wanted = new Set<FoundationKind>([...missing, ...(triage?.refresh ?? []), ...(interviewPersona ? (['authenticity'] as const) : [])]);
-  const kinds = FOUNDATION_KINDS.filter((k) => wanted.has(k));
-  return { kinds, interview: interviewPersona };
+/**
+ * Which documents a run writes. The first run of a project writes everything (the interview and, when web search is on, the Researcher after it);
+ * later runs follow triage, always add a missing core document, and the interview-based persona choice interviews again and rewrites Authenticity.
+ * The Researcher only runs with an interview: it fills what the interview left open.
+ */
+export function chooseKinds(have: Set<FoundationKind>, triage: { refresh: FoundationKind[] } | null, interviewPersona = false, research = false): { kinds: FoundationKind[]; interview: boolean } {
+  const missing = CORE_KINDS.filter((k) => !have.has(k));
+  const first = missing.length === CORE_KINDS.length; // the first run of a project
+  const interview = first || interviewPersona;
+  const wanted = new Set<FoundationKind>(first ? CORE_KINDS : [...missing, ...(triage?.refresh ?? []), ...(interviewPersona ? (['authenticity'] as const) : [])]);
+  if (interview && research) wanted.add('research');
+  return { kinds: FOUNDATION_KINDS.filter((k) => wanted.has(k)), interview };
 }
 
 export const foundationStages = (kinds: FoundationKind[], interview: boolean): RunStage[] => {

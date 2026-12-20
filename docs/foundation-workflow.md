@@ -2,6 +2,14 @@
 
 Adapted from the `diabalsadi/app-pipeline` method (OP business documentation and OP Authenticity). It runs **before the Architect** and every step ends at a founder approval.
 
+## Added after the first version
+
+- **Multi-round interview:** the Interview agent reports a confidence (0 to 100) after each round and keeps asking until it is 90 or more, the founder continues (`POST /runs/:id/answers` with `done: true`), or 8 rounds have passed. The answers accumulate and are re-read every round.
+- **Researcher** (after the Interview, only when a `TAVILY_API_KEY` is set): searches the web for what the interview left open, reports with sources checked against what the searches really returned (an invented link is removed), and the report is approved like the other documents (kind `research`). Without a key the stage is not added and the run says why.
+- **Design screens:** the Design agent also draws each screen as HTML. The HTML is made inert (no scripts, handlers, external loads) before it is stored, and shown in a sandboxed iframe; the approved screens are kept on the design document (`project_docs.screens`).
+- **Resume:** `POST /runs/:id/resume` continues a failed or cancelled run where it stopped (the foundation step, the Architect, back to a gate, or Dev again from the approved plan), instead of starting a new run.
+- **Chat:** web search is off unless the user allows it for a message; a chat answer can be saved to a project's memory only on the user's choice.
+
 ## When it runs
 
 - **A project's first run** (no approved documents): Interview, then Business, Authenticity, Design.

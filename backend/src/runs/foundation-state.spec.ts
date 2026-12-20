@@ -23,14 +23,26 @@ describe('foundationGate', () => {
 describe('answerFoundation', () => {
   const asking = base({ gate: 'answers', questions: [{ id: 'q1', text: 'Who is it for?', why: 'w' }, { id: 'q2', text: 'Which language?', why: 'w' }] });
 
-  it('records the answers, finishes the Interview and starts the first document', () => {
-    const t = answerFoundation(run(asking), [{ id: 'q1', text: ' Receptionists ' }]);
+  it('records the answers and stays on the Interview: the agent reads them and asks again until it is sure', () => {
+    const t = answerFoundation(run({ ...asking, confidence: 62 }), [{ id: 'q1', text: ' Receptionists ' }]);
+    expect(t.status).toBe('running');
+    expect(t.stage).toBe('Interview');
+    expect(t.artifacts.foundation).toMatchObject({ step: 'interview', confidence: 62 });
+    expect(t.artifacts.foundation).not.toHaveProperty('gate');
+    expect(t.artifacts.foundation).not.toHaveProperty('questions');
+    expect(t.artifacts.foundation!.qa).toHaveLength(2);
+    expect(t.stages[0]).toMatchObject({ label: 'Interview', state: 'current', meta: 'reviewing answers' });
+  });
+
+  it('with done the founder continues: the Interview finishes and the first document starts', () => {
+    const t = answerFoundation(run({ ...asking, confidence: 62 }), [{ id: 'q1', text: ' Receptionists ' }], true);
     expect(t.status).toBe('running');
     expect(t.stage).toBe('Business');
     expect(t.artifacts.foundation).toMatchObject({ step: 'business', qa: [{ question: 'Who is it for?', answer: 'Receptionists' }, { question: 'Which language?', answer: "I don't know." }] });
     expect(t.artifacts.foundation).not.toHaveProperty('gate');
     expect(t.artifacts.foundation).not.toHaveProperty('questions');
     expect(t.stages.slice(0, 2).map((s) => [s.label, s.state])).toEqual([['Interview', 'done'], ['Business', 'current']]);
+    expect(t.stages[0]!.meta).toBe('continued at 62%');
   });
 
   it('a follow-up from the Authenticity gate stays on Authenticity', () => {
