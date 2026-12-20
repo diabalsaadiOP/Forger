@@ -134,3 +134,16 @@ describe("the SSE done payload with structured sources", () => {
     expect(e?.type === "done" && normalizeSources(e.message.sources)[0]).toMatchObject({ kind: "legacy", title: "src/a.ts:1" });
   });
 });
+
+describe("web sources", () => {
+  const web = (url: unknown) => sanitizeSource({ n: 1, kind: "web", id: "w1", title: "Page", cited: true, url });
+  it("keeps only plain http(s) addresses", () => {
+    expect(web("https://example.com/a?b=1")?.url).toBe("https://example.com/a?b=1");
+    expect(web("http://example.com")?.url).toBe("http://example.com/");
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "ftp://x.example", "https://u:p@example.com", "//example.com", "example.com", "https://a b.example", 5, undefined]) expect(web(bad)?.url).toBeUndefined();
+  });
+  it("a url on a non-web source is dropped, and the view carries the validated one", () => {
+    expect(sanitizeSource({ n: 1, kind: "run", id: "r", title: "t", url: "https://example.com", cited: true })?.url).toBeUndefined();
+    expect(normalizeSources([{ n: 1, kind: "web", id: "w", title: "Page", url: "https://example.com/", cited: true }])[0]).toMatchObject({ kind: "web", url: "https://example.com/" });
+  });
+});

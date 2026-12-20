@@ -1,5 +1,5 @@
 import { draftFor, KIND_LABEL } from "./mock-foundation";
-import type { FoundationKind, ForgerApi, ProjectDoc } from "./types";
+import type { FoundationKind, ForgerApi, MockupScreen, ProjectDoc } from "./types";
 
 type DocsApi = Pick<ForgerApi, "listDocuments" | "getDocument" | "uploadDocument" | "deleteDocument">;
 
@@ -24,6 +24,7 @@ const seeded = (): ProjectDoc[] =>
     chars: draftFor(kind).content.length,
     updatedAt: ago((9 - i) * DAY),
     content: draftFor(kind).content,
+    ...(kind === "design" ? { screens: draftFor(kind).screens, screenCount: draftFor(kind).screens?.length } : {}),
   }));
 // The two seeded projects that already have a foundation; every other project (Forger, new ones) starts without documents.
 const docsOf = (projectId: string): ProjectDoc[] => {
@@ -31,17 +32,24 @@ const docsOf = (projectId: string): ProjectDoc[] => {
   if (!docs) store.set(projectId, (docs = projectId === "client-portal" || projectId === "billing" ? seeded() : []));
   return docs;
 };
-const bare = (doc: ProjectDoc): ProjectDoc => ({ ...doc, content: undefined });
+const bare = (doc: ProjectDoc): ProjectDoc => ({ ...doc, content: undefined, screens: undefined });
 
 export const hasFoundation = (projectId: string) => docsOf(projectId).some((d) => d.kind !== "upload");
 
 /** The approved document of a kind is replaced by a new version. */
-export function saveFoundationDoc(projectId: string, kind: FoundationKind, title: string, content: string): void {
+export function saveFoundationDoc(projectId: string, kind: FoundationKind, title: string, content: string, screens?: MockupScreen[]): void {
   const docs = docsOf(projectId);
   const old = docs.find((d) => d.kind === kind);
-  const doc: ProjectDoc = { id: old?.id ?? nextId++, kind, title, status: "approved", version: (old?.version ?? 0) + 1, chars: content.length, updatedAt: new Date().toISOString(), content };
+  const doc: ProjectDoc = { id: old?.id ?? nextId++, kind, title, status: "approved", version: (old?.version ?? 0) + 1, chars: content.length, updatedAt: new Date().toISOString(), content, ...(screens?.length ? { screens, screenCount: screens.length } : {}) };
   if (old) docs[docs.indexOf(old)] = doc;
   else docs.unshift(doc);
+}
+
+/** A saved chat answer becomes an upload-like document of the project. */
+export function addMockUpload(projectId: string, title: string, content: string): ProjectDoc {
+  const doc: ProjectDoc = { id: nextId++, kind: "upload", title, status: "approved", version: 1, chars: content.length, updatedAt: new Date().toISOString(), content };
+  docsOf(projectId).push(doc);
+  return bare(doc);
 }
 
 export const removeMockDocs = (projectId: string) => void store.delete(projectId);

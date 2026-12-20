@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { DesignScreens } from "@/components/ui/design-screens";
 import { Markdown } from "@/components/ui/markdown";
 import { Panel } from "@/components/ui/panel";
 import { api } from "@/lib/api";
@@ -27,6 +28,7 @@ async function Doc({ params }: Pick<PageProps<"/projects/[id]/foundation/[docId]
           {doc.kind === "upload" ? `Uploaded · ${formatKb(doc.chars)}` : docStatus(doc)} · updated {timeAgo(doc.updatedAt)} · read only
         </p>
       </div>
+      {doc.screens && doc.screens.length > 0 && <DesignScreens screens={doc.screens} />}
       <Panel>
         <Markdown text={doc.content ?? ""} headingStart={2} />
       </Panel>

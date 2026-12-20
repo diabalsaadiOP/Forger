@@ -17,6 +17,19 @@ export function safeHref(href: unknown): string | undefined {
   return segments.every((s) => SEGMENT.test(s)) ? href : undefined;
 }
 
+/** A web source address: only plain http(s) URLs become a link (never javascript:, data:, or one with credentials); anything else is text. */
+export function safeWebUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > 2000 || /[\s\0]/.test(raw)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || !u.hostname) return undefined;
+  return u.href;
+}
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? clip(v, max) : undefined);
 
@@ -38,6 +51,7 @@ export function sanitizeSource(raw: unknown): ChatSource | null {
     projectId: str(r.projectId, 100),
     projectName: str(r.projectName, TITLE_MAX),
     href: safeHref(r.href),
+    url: kind === "web" ? safeWebUrl(r.url) : undefined,
     cited: r.cited === true,
   };
 }
@@ -51,6 +65,8 @@ export type SourceView = {
   summary?: string;
   projectName?: string;
   href?: string;
+  /** Web sources: the validated http(s) address, shown as text and as an external link. */
+  url?: string;
   cited: boolean;
 };
 
@@ -67,7 +83,7 @@ export function normalizeSources(list: unknown): SourceView[] {
     const s = sanitizeSource(item);
     if (!s || seen.has(s.n)) return;
     seen.add(s.n);
-    out.push({ key: `s-${s.n}`, n: s.n, kind: s.kind, title: s.title, summary: s.summary, projectName: s.projectName, href: s.href, cited: s.cited });
+    out.push({ key: `s-${s.n}`, n: s.n, kind: s.kind, title: s.title, summary: s.summary, projectName: s.projectName, href: s.href, url: s.url, cited: s.cited });
   });
   return out;
 }

@@ -4,7 +4,9 @@ import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import type { ChatMessage } from "@/lib/api/types";
 import { MAX_MESSAGE, type LiveMessage } from "./use-chat-session";
+import { canSaveToProject } from "@/lib/chat-save";
 import { CitedText, Sources } from "./sources";
+import { SaveToProject } from "./save-to-project";
 
 export const selectClass = "rounded-[7px] border border-border2 bg-panel px-2 py-[7px] text-text";
 const mono = "font-mono text-xs";
@@ -36,7 +38,7 @@ export function ToolCalls({ calls }: { calls: NonNullable<ChatMessage["toolCalls
 }
 
 /** An assistant message: speaker, tool calls, text with `[n]` citations, a retry box when it broke off, and its sources. `extra` goes last. */
-export function AssistantMessage({ message, index, streaming, onRetry, extra }: { message: LiveMessage; index: number; streaming: boolean; onRetry?: () => void; extra?: ReactNode }) {
+export function AssistantMessage({ message, index, streaming, onRetry, extra, save }: { message: LiveMessage; index: number; streaming: boolean; onRetry?: () => void; extra?: ReactNode; save?: { projects: { id: string; name: string }[]; defaultProjectId?: string } }) {
   const scope = String(index);
   return (
     <div className="flex flex-col gap-2.5">
@@ -66,6 +68,7 @@ export function AssistantMessage({ message, index, streaming, onRetry, extra }: 
         </div>
       )}
       <Sources sources={message.sources} scope={scope} />
+      {save && canSaveToProject(message, streaming) && <SaveToProject messageId={message.id} projects={save.projects} defaultProjectId={save.defaultProjectId} />}
       {extra}
     </div>
   );
@@ -95,6 +98,10 @@ export function Composer(p: {
   sendError: string | null;
   toolsLine: string;
   placeholder: string;
+  /** Present when the thread reports web search; the checkbox is shown only when it is available. */
+  webSearch?: { available: boolean };
+  web?: boolean;
+  onWeb?: (v: boolean) => void;
 }) {
   return (
     <form
@@ -123,6 +130,14 @@ export function Composer(p: {
           <p id="send-error" role="alert" className="m-0 text-[13px] text-bad">
             {p.sendError}
           </p>
+        )}
+        {p.webSearch?.available ? (
+          <label className="flex w-fit items-center gap-2 text-[13px] text-text2">
+            <input type="checkbox" checked={!!p.web} onChange={(e) => p.onWeb?.(e.target.checked)} className="size-4 accent-accent" />
+            Search the web for this message
+          </label>
+        ) : (
+          p.webSearch && <span className="text-xs text-muted">Web search is off (no search key).</span>
         )}
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted">{p.toolsLine}</span>

@@ -30,6 +30,7 @@ export const formatKb = (chars: number) => (chars < 1024 ? "< 1 KB" : `${Math.ro
 export function splitDocs(docs: ProjectDoc[]) {
   return {
     foundation: FOUNDATION_KINDS.map((k) => ({ ...k, doc: docs.find((d) => d.kind === k.kind) })),
+    research: docs.find((d) => d.kind === "research"),
     uploads: docs.filter((d) => d.kind === "upload"),
   };
 }

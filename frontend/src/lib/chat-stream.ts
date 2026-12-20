@@ -31,6 +31,17 @@ export const workspaceReply: { toolCalls: ToolCall[]; text: string; sources: Cha
   ],
 };
 
+/** Mock answer when the user switched "Search the web for this message" on: web sources with plain addresses. */
+export const webReply: { toolCalls: ToolCall[]; text: string; sources: ChatSource[] } = {
+  toolCalls: [{ name: "web_search", input: "session idle timeout best practice", result: "3 results" }],
+  text: "Web results agree on a short idle timeout with a sliding refresh: 15 to 30 minutes for most apps, shorter for finance [1][2]. A hard absolute limit sits alongside it [3].\n\nThat part comes from the web, not from Forger's knowledge graph.",
+  sources: [
+    { n: 1, kind: "web", id: "w1", title: "Session management cheat sheet", summary: "Idle and absolute timeouts.", url: "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html", cited: true },
+    { n: 2, kind: "web", id: "w2", title: "Sliding sessions explained", summary: "Refreshing a session on activity.", url: "https://example.com/sliding-sessions", cited: true },
+    { n: 3, kind: "web", id: "w3", title: "Absolute timeouts", url: "https://example.com/absolute-timeouts", cited: true },
+  ],
+};
+
 /** Split text into word-sized tokens that keep their trailing whitespace, so joining them restores the text. */
 export function chunkText(text: string): string[] {
   return text.match(/\S+\s*|\s+/g) ?? [];

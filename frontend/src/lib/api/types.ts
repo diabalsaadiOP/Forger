@@ -58,7 +58,7 @@ export type RunSetup = {
   };
   similarRuns: { project: string; title: string; ref?: string }[];
   /** The approved Business, Authenticity and Design documents the project already has. */
-  foundation?: { documents: { kind: FoundationKind; version: number }[] };
+  foundation?: { documents: { kind: FoundationKind; version: number }[]; research?: { available: boolean } };
 };
 
 export type StartRunInput = { request: string; personaId?: string; /* omitted: the project's persona, or none */ models: Record<RunRole, string> };
@@ -94,7 +94,9 @@ export type RunResult = {
   patchAvailable?: boolean; // true when GET /api/runs/:id/patch answers 200
 };
 
-export type FoundationKind = "business" | "authenticity" | "design";
+export type FoundationKind = "business" | "authenticity" | "design" | "research";
+/** One drawn screen of a Design draft or an approved Design document: self-contained html, shown only inside a sandboxed iframe. */
+export type MockupScreen = { name: string; html: string };
 export type FoundationQuestion = { id: string; text: string; why: string };
 /** The authenticity check: pass rules 1..4 and the average are computed by the server. Scores are 0 generic, 1 assumed, 2 evidenced. */
 export type AuthGate = {
@@ -104,7 +106,7 @@ export type AuthGate = {
   failing: { id: number; name: string; score: number }[]; // weakest first
   dimensions: { id: number; name: string; lens: string; score: number; summary: string }[];
 };
-export type FoundationDraft = { kind: FoundationKind; title: string; content: string /* markdown */; gate?: AuthGate /* authenticity only */ };
+export type FoundationDraft = { kind: FoundationKind; title: string; content: string /* markdown */; gate?: AuthGate /* authenticity only */; screens?: MockupScreen[]; screensFailed?: boolean /* design only */ };
 /** The workflow before the Architect: Interview, then Business, Authenticity and Design, each ending at a founder gate. Absent on older runs. */
 export type FoundationState = {
   kinds: FoundationKind[]; // what this run (re)writes; empty: nothing needed
@@ -118,6 +120,10 @@ export type FoundationState = {
   draft?: FoundationDraft; // when gate === "review"
   approved: FoundationKind[];
   feedback?: string;
+  /** The interview: how sure Forger is (0..100), what it understood so far, and how many follow-up rounds it asked. `rounds` counts interview rounds. */
+  confidence?: number;
+  understood?: string;
+  followUps?: number;
 };
 
 export type ProjectDoc = {
@@ -129,6 +135,8 @@ export type ProjectDoc = {
   chars: number;
   updatedAt: string;
   content?: string; // only from getDocument
+  screenCount?: number; // design documents, in the list
+  screens?: MockupScreen[]; // design documents, from getDocument only
 };
 
 export type RunDetail = {
@@ -165,6 +173,7 @@ export type ChatSource = {
   id: string;
   title: string;
   summary?: string;
+  url?: string; // web sources: an http(s) address, never an internal href
   projectId?: string;
   projectName?: string;
   href?: string;
@@ -183,6 +192,7 @@ export type ChatMessage = {
 
 /** Everything the project chat screen needs: history plus the picker options. */
 export type ChatThread = {
+  webSearch?: { available: boolean };
   project: Project;
   title: string;
   roles: { role: RunRole; label: string }[];
@@ -195,6 +205,7 @@ export type ChatThread = {
 
 /** The chat that is not tied to a project (`/chat`). */
 export type WorkspaceChatThread = {
+  webSearch?: { available: boolean };
   title: string;
   models: ModelOption[];
   defaultModelId: string;
@@ -288,5 +299,9 @@ export interface ForgerApi {
   /** Uploads only: a foundation document is refused. */
   deleteDocument(projectId: string, docId: number): Promise<void>;
   /** A question left out is recorded as "I don't know". */
-  answerRun(runId: string, answers: { id: string; text: string }[]): Promise<RunDetail>;
+  answerRun(runId: string, answers: { id: string; text: string }[], done?: boolean): Promise<RunDetail>;
+  /** Continues a failed or cancelled run where it stopped; 409 for any other status. */
+  resumeRun(runId: string): Promise<RunDetail>;
+  /** Saves one assistant answer (with its sources) to a project. Nothing is saved without this call. */
+  saveChatToProject(messageId: string, projectId: string): Promise<{ id: string | number; title: string; projectId: string; projectName: string }>;
 }

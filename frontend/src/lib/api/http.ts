@@ -82,5 +82,7 @@ export const httpApi: ForgerApi = {
   getDocument: (projectId, docId) => getOrNull(`/projects/${encodeURIComponent(projectId)}/documents/${docId}`),
   uploadDocument: (projectId, input) => post(`/projects/${encodeURIComponent(projectId)}/documents`, input),
   deleteDocument: (projectId, docId) => del(`/projects/${encodeURIComponent(projectId)}/documents/${docId}`),
-  answerRun: (runId, answers) => post(`/runs/${encodeURIComponent(runId)}/answers`, { answers }),
+  answerRun: (runId, answers, done) => post(`/runs/${encodeURIComponent(runId)}/answers`, { answers, ...(done ? { done: true } : {}) }),
+  resumeRun: (runId) => post(`/runs/${encodeURIComponent(runId)}/resume`, {}),
+  saveChatToProject: (messageId, projectId) => post(`/chat/messages/${encodeURIComponent(messageId)}/save`, { projectId }),
 };

@@ -12,7 +12,7 @@ import { cannedReply } from "@/lib/chat-stream";
 import { personaLabel } from "@/lib/persona-input";
 import { stashRunRequest } from "@/lib/run-handoff";
 
-export function Chat({ thread, threads, open, live }: { thread: ChatThread; threads: ThreadSummary[]; open: OpenChat; live?: { apiUrl: string } }) {
+export function Chat({ thread, threads, open, projects, live }: { thread: ChatThread; threads: ThreadSummary[]; open: OpenChat; projects: { id: string; name: string }[]; live?: { apiUrl: string } }) {
   const basePath = `/projects/${thread.project.id}/chat`;
   const history = useChatHistory({ basePath, projectId: thread.project.id, open, live: !!live });
   const [role, setRole] = useState<RunRole>(thread.defaultRole);
@@ -21,7 +21,7 @@ export function Chat({ thread, threads, open, live }: { thread: ChatThread; thre
     initial: thread.messages,
     live,
     projectId: thread.project.id,
-    buildBody: (text) => history.withTarget({ role, modelId, text }),
+    buildBody: (text, webSearch) => history.withTarget({ role, modelId, text, ...(webSearch ? { webSearch: true } : {}) }),
     speaker: () => `${thread.roles.find((r) => r.role === role)?.label} · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`,
     mockReply: cannedReply,
     onAccepted: history.onAccepted,
@@ -79,6 +79,7 @@ export function Chat({ thread, threads, open, live }: { thread: ChatThread; thre
               message={m}
               index={i}
               streaming={streaming && i === last}
+              save={{ projects, defaultProjectId: thread.project.id }}
               onRetry={m.failed && !streaming ? () => chat.retry(i) : undefined}
               extra={
                 runRequest && (
@@ -106,6 +107,9 @@ export function Chat({ thread, threads, open, live }: { thread: ChatThread; thre
         canSend={chat.canSend}
         sendError={chat.sendError}
         toolsLine={thread.toolsLine}
+        webSearch={thread.webSearch}
+        web={chat.web}
+        onWeb={chat.setWeb}
         placeholder="Ask about the code, past decisions, or start planning a change"
       />
       </div>

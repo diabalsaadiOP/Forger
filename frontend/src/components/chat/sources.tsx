@@ -17,6 +17,21 @@ function Chip({ s }: { s: SourceView }) {
     </>
   );
   const border = s.cited ? "border-border2 text-text3" : "border-dashed border-border2 text-muted";
+  // A web source shows its address as text and links to it only when it is a validated http(s) URL (see safeWebUrl); an external tab, no referrer.
+  if (s.kind === "web") {
+    return (
+      <span title={s.summary} className={`${chip} ${border}`}>
+        {inner}
+        {s.url &&
+          (
+            <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className={`break-all text-accenttext underline-offset-2 hover:underline ${focus}`}>
+              {s.url}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+      </span>
+    );
+  }
   // Only a server-computed internal path (checked again by normalizeSources) becomes a link; anything else is plain text.
   return s.href ? (
     <Link href={s.href} title={s.summary} className={`${chip} ${border} hover:border-accent ${focus}`}>

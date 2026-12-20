@@ -7,6 +7,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { Table } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { docStatus, failedCount, formatKb, splitDocs } from "@/lib/documents";
+import { screenCountLabel } from "@/lib/mockup";
 import { timeAgo } from "@/lib/format";
 import { RemoveButton } from "./remove-button";
 import { UploadForm } from "./upload-form";
@@ -18,7 +19,7 @@ async function Foundation({ params, searchParams }: Pick<PageProps<"/projects/[i
   const [{ id }, { failed: rawFailed }] = await Promise.all([params, searchParams]);
   const [project, docs] = await Promise.all([api.getProject(id), api.listDocuments(id)]);
   if (!project) notFound();
-  const { foundation, uploads } = splitDocs(docs);
+  const { foundation, research, uploads } = splitDocs(docs);
   const failed = failedCount(rawFailed);
 
   return (
@@ -67,10 +68,28 @@ async function Foundation({ params, searchParams }: Pick<PageProps<"/projects/[i
                 <td className={doc ? "text-good" : "text-muted"}>
                   <span aria-hidden>{doc ? "✓ " : "○ "}</span>
                   {docStatus(doc)}
+                  {kind === "design" && screenCountLabel(doc?.screenCount) && <span className="text-muted"> · {screenCountLabel(doc?.screenCount)}</span>}
                 </td>
                 <td className="text-muted">{doc ? timeAgo(doc.updatedAt) : "–"}</td>
               </tr>
             ))}
+            <tr>
+              <td>
+                {research ? (
+                  <Link href={`/projects/${id}/foundation/${research.id}`} className={link}>
+                    Research
+                  </Link>
+                ) : (
+                  "Research"
+                )}
+                <div className="text-xs text-muted">Findings from the web that fill what the interview left open</div>
+              </td>
+              <td className={research ? "text-good" : "text-muted"}>
+                <span aria-hidden>{research ? "✓ " : "○ "}</span>
+                {docStatus(research)}
+              </td>
+              <td className="text-muted">{research ? timeAgo(research.updatedAt) : "–"}</td>
+            </tr>
           </tbody>
         </Table>
       </Panel>

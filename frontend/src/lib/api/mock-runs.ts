@@ -1,9 +1,9 @@
 import { personaFromAuthenticity } from "./mock-personas";
 import { hasFoundation, saveFoundationDoc } from "./mock-docs";
-import { draftFor, KIND_LABEL, QUESTIONS } from "./mock-foundation";
+import { draftFor, INTERVIEW_CONFIDENCE, INTERVIEW_UNDERSTOOD, KIND_LABEL, QUESTIONS, QUESTIONS_ROUND_2 } from "./mock-foundation";
 import type { FoundationKind, FoundationState, ForgerApi, RunDetail, RunPlan, RunResult, RunStage } from "./types";
 
-type RunApi = Pick<ForgerApi, "getRun" | "approveRun" | "rejectRun" | "cancelRun" | "answerRun">;
+type RunApi = Pick<ForgerApi, "getRun" | "approveRun" | "rejectRun" | "cancelRun" | "answerRun" | "resumeRun">;
 
 const MIN = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -96,6 +96,20 @@ const build = (): Record<string, RunDetail> => {
       stages: [architectDone, { label: "Approve plan", state: "done", meta: "Diab" }, { label: "Dev", state: "done", meta: "1m 52s" }, { label: "QA", state: "current", meta: "running" }, pending("Review")],
       plan: retryPlan,
     }),
+    "run-138": base({
+      id: "run-138",
+      projectId: "billing",
+      projectName: "Billing service",
+      repoUrl: "github.com/optimum/billing",
+      request: "Add refunds endpoint",
+      status: "failed",
+      stage: "Dev",
+      personaName: "Fintech API",
+      startedAt: ago(5 * 60 * MIN),
+      notice: "Dev stopped: the model was overloaded and every retry failed.",
+      stages: [architectDone, { label: "Approve plan", state: "done", meta: "Diab" }, { label: "Dev", state: "current", meta: "failed" }, pending("QA"), pending("Review")],
+      plan: retryPlan,
+    }),
     "run-139": base({
       id: "run-139",
       projectId: "billing",
@@ -127,14 +141,17 @@ const empty = () => process.env.FORGER_MOCK_EMPTY === "1";
 const WORKING_MS = 2500;
 const due = new Map<string, { at: number; apply: () => void }>();
 
+// How the interview ended ("93% sure" or "continued at 62%"), shown as the stage's meta once it is done.
+const interviewMeta = new WeakMap<FoundationState, string>();
+
 function foundationStages(f: FoundationState): RunStage[] {
   const steps: FoundationState["step"][] = [...(f.interview ? (["interview"] as const) : []), ...f.kinds];
   const at = f.step === "done" ? steps.length : steps.indexOf(f.step);
   const rows = steps.map((s, i): RunStage => {
     const label = s === "interview" ? "Interview" : KIND_LABEL[s as FoundationKind];
-    if (i < at) return { label, state: "done", meta: s === "interview" ? "answered" : "approved" };
+    if (i < at) return { label, state: "done", meta: s === "interview" ? (interviewMeta.get(f) ?? "answered") : "approved" };
     if (i > at) return pending(label);
-    return f.gate ? { label, state: "gate", note: { text: "You", tone: "warn" } } : { label, state: "current", meta: "running" };
+    return f.gate ? { label, state: "gate", note: { text: "You", tone: "warn" } } : { label, state: "current", meta: s === "interview" ? "reviewing answers" : "running" };
   });
   const planGate = f.step === "done";
   return [...rows, planGate ? architectDone : pending("Architect"), planGate ? gatePending : pending("Approve plan"), pending("Dev"), pending("QA"), pending("Review")];
@@ -147,6 +164,24 @@ function workOn(run: RunDetail, step: "interview" | FoundationKind, then: () => 
   run.stage = step === "interview" ? "Interview" : KIND_LABEL[step];
   run.stages = foundationStages(f);
   due.set(run.id, { at: Date.now() + WORKING_MS, apply: then });
+}
+
+/** The interview asks round `round` (1-based): its questions, how sure Forger is, and what it understood so far. */
+function atAnswers(run: RunDetail, round: number): void {
+  const f = run.foundation!;
+  Object.assign(f, {
+    step: "interview",
+    gate: "answers",
+    draft: undefined,
+    rounds: round,
+    followUps: round - 1,
+    confidence: INTERVIEW_CONFIDENCE[round - 1],
+    understood: INTERVIEW_UNDERSTOOD[round - 1],
+    questions: round === 1 ? QUESTIONS : QUESTIONS_ROUND_2,
+  });
+  run.status = "waiting";
+  run.stage = "Interview questions";
+  run.stages = foundationStages(f);
 }
 
 function atReview(run: RunDetail, kind: FoundationKind): void {
@@ -206,13 +241,15 @@ export function startMockRun(project: { id: string; name: string; repoUrl: strin
   // A project without documents gets the whole first-run workflow; one that has them needs nothing (the triage said so).
   if (interview && hasFoundation(project.id)) {
     // An interview-based persona interviews and rewrites Authenticity whatever the triage would say; approving it replaces the persona.
-    const f: FoundationState = { kinds: ["authenticity"], interview: true, reason: "You chose an interview-based persona, so Forger interviews you and rewrites the Authenticity document.", step: "interview", rounds: 1, gate: "answers", questions: QUESTIONS, qa: [], approved: [] };
-    Object.assign(run, { foundation: f, status: "waiting", stage: "Interview questions", stages: foundationStages(f) });
+    const f: FoundationState = { kinds: ["research", "authenticity"], interview: true, reason: "You chose an interview-based persona, so Forger interviews you and rewrites the Authenticity document.", step: "interview", rounds: 1, qa: [], approved: [] };
+    run.foundation = f;
+    atAnswers(run, 1);
   } else if (hasFoundation(project.id)) {
     run.foundation = { kinds: [], interview: false, reason: "The approved documents already cover this request.", step: "done", rounds: 0, qa: [], approved: [] };
   } else {
-    const f: FoundationState = { kinds: ["business", "authenticity", "design"], interview: true, reason: "This is the project's first run, so Forger writes its foundation documents first.", step: "interview", rounds: 1, gate: "answers", questions: QUESTIONS, qa: [], approved: [] };
-    Object.assign(run, { foundation: f, status: "waiting", stage: "Interview questions", stages: foundationStages(f) });
+    const f: FoundationState = { kinds: ["research", "business", "authenticity", "design"], interview: true, reason: "This is the project's first run, so Forger writes its foundation documents first.", step: "interview", rounds: 1, qa: [], approved: [] };
+    run.foundation = f;
+    atAnswers(run, 1);
   }
   store.set(run.id, run);
   return run.id;
@@ -223,18 +260,31 @@ export function removeMockRuns(projectId: string): void {
   for (const [id, run] of store) if (run.projectId === projectId) store.delete(id);
 }
 
+const stoppedAt = new Map<string, RunDetail>();
+
 export const mockRunApi: RunApi = {
   async getRun(runId) {
     const run = load(runId);
     return run && structuredClone(run);
   },
-  async answerRun(runId, answers) {
+  async answerRun(runId, answers, done) {
     const run = need(runId, ["waiting"]);
     const f = run.foundation;
     if (f?.gate !== "answers") throw new Error("This run is not waiting for answers.");
     const said = new Map(answers.map((a) => [a.id, a.text.trim()]));
     f.qa.push(...(f.questions ?? []).map((q) => ({ question: q.text, answer: said.get(q.id) || "I don't know" })));
-    workOn(run, f.kinds[0]!, () => atReview(run, f.kinds[0]!));
+    const round = f.rounds;
+    const sure = INTERVIEW_CONFIDENCE[Math.min(round, INTERVIEW_CONFIDENCE.length) - 1]!;
+    const next = INTERVIEW_CONFIDENCE[round]; // after this round's answers
+    if (!done && next !== undefined && next < 90) {
+      // still under 90%: the interview re-reads the answers and asks again
+      workOn(run, "interview", () => atAnswers(run, round + 1));
+      return structuredClone(run);
+    }
+    interviewMeta.set(f, done ? `continued at ${sure}%` : `${next ?? sure}% sure`);
+    f.confidence = done ? sure : (next ?? sure);
+    const first = f.kinds[0]!;
+    workOn(run, first, () => atReview(run, first));
     return structuredClone(run);
   },
   async approveRun(runId, note) {
@@ -242,8 +292,8 @@ export const mockRunApi: RunApi = {
     const f = run.foundation;
     if (f?.gate === "answers") throw new Error("Answer the questions first.");
     if (f?.gate === "review" && f.draft) {
-      const { kind, title, content } = f.draft;
-      saveFoundationDoc(run.projectId, kind, title, content);
+      const { kind, title, content, screens } = f.draft;
+      saveFoundationDoc(run.projectId, kind, title, content, screens);
       if (kind === "authenticity") personaFromAuthenticity(run.projectId, run.projectName);
       f.approved.push(kind);
       f.feedback = undefined;
@@ -282,9 +332,28 @@ export const mockRunApi: RunApi = {
     run.notice = `Sent back to Architect: ${reason}`;
     return structuredClone(run);
   },
+  async resumeRun(runId) {
+    const run = need(runId, ["failed", "cancelled"]); // the real API answers 409 for any other status
+    const before = stoppedAt.get(runId);
+    stoppedAt.delete(runId);
+    if (before) Object.assign(run, before); // a cancelled run goes back to where it was: waiting at its gate, or working
+    else {
+      // a failed run continues in the stage it failed in
+      run.status = "running";
+      run.notice = undefined;
+      run.stages = run.stages.map((s) => (s.label === run.stage ? { ...s, state: "current", meta: "resumed" } : s));
+    }
+    const f = run.foundation;
+    if (run.status === "running" && f && f.step !== "done") {
+      const step = f.step;
+      workOn(run, step, step === "interview" ? () => atAnswers(run, f.rounds + 1) : () => atReview(run, step));
+    }
+    return structuredClone(run);
+  },
   async cancelRun(runId) {
     const run = need(runId, ["waiting", "running"]);
     due.delete(runId);
+    stoppedAt.set(runId, structuredClone(run)); // where Resume goes back to
     run.status = "cancelled";
     run.stage = "Cancelled";
     run.stages = run.stages.map((s) => (s.state === "current" || s.state === "gate" ? pending(s.label) : s));

@@ -24,7 +24,7 @@ export function WorkspaceChat({ thread, threads, open, live }: { thread: Workspa
   const chat = useChatSession({
     initial: thread.messages,
     live,
-    buildBody: (text) => history.withTarget({ modelId, text, ...(scope ? { projectId: scope } : {}) }),
+    buildBody: (text, webSearch) => history.withTarget({ modelId, text, ...(scope ? { projectId: scope } : {}), ...(webSearch ? { webSearch: true } : {}) }),
     speaker: () => `Workspace · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`,
     mockReply: workspaceReply,
     onAccepted: history.onAccepted,
@@ -105,7 +105,7 @@ export function WorkspaceChat({ thread, threads, open, live }: { thread: Workspa
           m.role === "user" ? (
             <UserMessage key={m.id} text={m.text} />
           ) : (
-            <AssistantMessage key={m.id} message={m} index={i} streaming={streaming && i === last} onRetry={m.failed && !streaming ? () => chat.retry(i) : undefined} />
+            <AssistantMessage key={m.id} message={m} index={i} streaming={streaming && i === last} save={{ projects: thread.projects, defaultProjectId: scope || undefined }} onRetry={m.failed && !streaming ? () => chat.retry(i) : undefined} />
           ),
         )}
       </MessageLog>
@@ -118,6 +118,9 @@ export function WorkspaceChat({ thread, threads, open, live }: { thread: Workspa
         canSend={chat.canSend}
         sendError={chat.sendError}
         toolsLine={thread.toolsLine}
+        webSearch={thread.webSearch}
+        web={chat.web}
+        onWeb={chat.setWeb}
         placeholder="Ask about your projects, runs and decisions"
       />
       </div>

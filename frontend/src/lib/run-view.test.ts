@@ -90,3 +90,11 @@ describe("patchUrl", () => {
     expect(patchUrl(undefined, "a/b")).toBe("http://localhost:4000/api/runs/a%2Fb/patch");
   });
 });
+
+describe("canResume", () => {
+  it("only failed and cancelled runs", async () => {
+    const { canResume } = await import("./run-view");
+    expect(["failed", "cancelled"].map(canResume)).toEqual([true, true]);
+    expect(["running", "waiting", "done"].map(canResume)).toEqual([false, false, false]);
+  });
+});

@@ -79,7 +79,7 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId, foundati
       <fieldset className="m-0 min-w-0 border-0 p-0">
         <legend className="mb-2.5 font-semibold">Before the Architect</legend>
         <div className="rounded-[10px] border border-border bg-panel">
-          {foundationPreview(foundation?.documents ?? [], persona).map((r, i, all) => (
+          {foundationPreview(foundation?.documents ?? [], persona, foundation?.research).map((r, i, all) => (
             <div key={r.label} className={`grid grid-cols-[110px_1fr_auto] items-center gap-3 px-4 py-2.5 ${i < all.length - 1 ? "border-b border-divider" : ""}`}>
               <span className="font-medium">{r.label}</span>
               <span className="text-[12.5px] text-muted">{r.text}</span>

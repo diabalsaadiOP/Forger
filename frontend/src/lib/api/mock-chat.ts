@@ -8,8 +8,8 @@ export type MockThread = { id: string; title: string; updatedAt: string; message
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const q = (id: string, text: string): ChatMessage => ({ id, role: "user", text });
-const a = (id: string, text: string, speaker: string): ChatMessage => ({ id, role: "assistant", text, speaker });
+const q = (id: string, text: string): ChatMessage => ({ id: `seed-${id}`, role: "user", text }); // seeded ids never collide with the ids the page gives new messages
+const a = (id: string, text: string, speaker: string): ChatMessage => ({ id: `seed-${id}`, role: "assistant", text, speaker });
 const pair = (n: string, question: string, answer: string, speaker: string): ChatMessage[] => [q(`u${n}`, question), a(`a${n}`, answer, speaker)];
 
 const ARCH = "Architect · Claude Sonnet";
@@ -20,7 +20,7 @@ const seed = (): Map<string, MockThread[]> =>
     [
       "",
       [
-        { id: "w3", title: "Did any project already decide on session idle timeouts?", updatedAt: ago(40 * MIN), messages: [q("u1", "Did any project already decide on session idle timeouts?"), { id: "a1", role: "assistant", speaker: WS, ...workspaceReply }] },
+        { id: "w3", title: "Did any project already decide on session idle timeouts?", updatedAt: ago(40 * MIN), messages: [q("u1", "Did any project already decide on session idle timeouts?"), { id: "seed-a1", role: "assistant", speaker: WS, ...workspaceReply }] },
         { id: "w2", title: "Which projects are running right now?", updatedAt: ago(6 * 60 * MIN), messages: pair("2", "Which projects are running right now?", "Billing service is running QA on run 141. Client portal waits for your approval on run 142. Forger is idle.", WS) },
         { id: "w1", title: "What did the latest runs change?", updatedAt: ago(2 * DAY), messages: pair("3", "What did the latest runs change?", "Run 139 added CSV export to Billing service (5 files). Run 142 proposes Google SSO for Client portal.", WS) },
       ],
@@ -28,7 +28,7 @@ const seed = (): Map<string, MockThread[]> =>
     [
       "client-portal",
       [
-        { id: "c4", title: "How is session expiry handled?", updatedAt: ago(30 * MIN), messages: [q("u1", "How is session expiry handled today, and did any other project solve idle timeouts already?"), { id: "a1", role: "assistant", speaker: ARCH, ...legacyReply }] },
+        { id: "c4", title: "How is session expiry handled?", updatedAt: ago(30 * MIN), messages: [q("u1", "How is session expiry handled today, and did any other project solve idle timeouts already?"), { id: "seed-a1", role: "assistant", speaker: ARCH, ...legacyReply }] },
         { id: "c3", title: "Where are login errors translated?", updatedAt: ago(5 * 60 * MIN), messages: pair("2", "Where are login errors translated?", "In `auth/login.errors.ts`: each error code maps to a message key, and the web app resolves the key per locale.", ARCH) },
         { id: "c2", title: "Can the portal reuse the HR app UI kit?", updatedAt: ago(DAY + 2 * 60 * MIN), messages: pair("3", "Can the portal reuse the HR app UI kit?", "Yes. Both use the Portal UI kit; the HR app only adds a data-table wrapper that you could copy.", ARCH) },
         { id: "c1", title: "Plan the audit log", updatedAt: ago(4 * DAY), messages: pair("4", "Plan the audit log", "Start with an append-only `audit_events` table and one service that every write path calls.", ARCH) },
@@ -80,4 +80,14 @@ export function recordMockTurn(projectId: string | null, target: string | undefi
   const n = ++counter;
   thread.messages.push(q(`u${n}`, question), { id: `a${n}`, role: "assistant", text: answer, speaker: projectId ? ARCH : WS, toolCalls: (projectId ? cannedReply : workspaceReply).toolCalls });
   thread.updatedAt = new Date().toISOString();
+}
+
+/** The title a saved answer gets: its question when the message is in the history, else a generic one (a reply still streaming in the mock is not saved yet). */
+export function savedAnswerTitle(messageId: string): string {
+  for (const list of store.values())
+    for (const t of list) {
+      const i = t.messages.findIndex((m) => m.id === messageId);
+      if (i > 0) return (t.messages[i - 1]?.text ?? "Chat answer").slice(0, 80);
+    }
+  return "Chat answer";
 }

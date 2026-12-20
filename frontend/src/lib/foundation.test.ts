@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FoundationState, RunDetail } from "./api/types";
 import { authGate } from "./api/mock-foundation";
-import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord, withoutScoreTables, foundationPreview } from "./foundation";
+import { buildAnswerRequest, confidenceView, collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord, withoutScoreTables, foundationPreview } from "./foundation";
 import { statusPresentation, shouldPoll } from "./run-poll";
 import { workingCopy } from "./run-view";
 
@@ -104,7 +104,40 @@ describe("foundationPreview", () => {
   it("the interview-based persona choice interviews and rewrites Authenticity only", () => {
     expect(foundationPreview([...all], "interview").map((r) => [r.label, r.runs])).toEqual([["Interview", true], ["Business", false], ["Authenticity", true], ["Design", false]]);
   });
+  it("shows a Research row after the Interview when the backend reports it", () => {
+    expect(foundationPreview([], "x", { available: true }).map((r) => [r.label, r.runs])).toEqual([["Interview", true], ["Research", true], ["Business", true], ["Authenticity", true], ["Design", true]]);
+    const later = foundationPreview([...all], "x", { available: true });
+    expect(later[1]).toMatchObject({ label: "Research", runs: false });
+    expect(foundationPreview([...all], "interview", { available: true })[1]).toMatchObject({ label: "Research", runs: true });
+    expect(foundationPreview([], "x", { available: false })[1]).toMatchObject({ label: "Research", runs: false, text: expect.stringContaining("TAVILY_API_KEY") });
+  });
+  it("a research document alone does not make it a later run", () => {
+    expect(foundationPreview([{ kind: "research", version: 1 }], "x")[0]).toMatchObject({ label: "Interview", runs: true });
+  });
   it("a missing document is written even on a later run", () => {
     expect(foundationPreview([{ kind: "business", version: 1 }], "x").map((r) => [r.label, r.runs])).toEqual([["Interview", false], ["Business", false], ["Authenticity", true], ["Design", true]]);
+  });
+});
+
+describe("interview helpers", () => {
+  it("confidence as a percent and a word", () => {
+    expect(confidenceView(55)).toEqual({ percent: 55, word: "Getting there" });
+    expect(confidenceView(72.4)).toEqual({ percent: 72, word: "Nearly there" });
+    expect(confidenceView(93)).toEqual({ percent: 93, word: "Confident" });
+    expect(confidenceView(12)).toEqual({ percent: 12, word: "Just starting" });
+    expect(confidenceView(140)?.percent).toBe(100);
+    expect(confidenceView(undefined)).toBeNull();
+  });
+  it("the answers request carries done only for Continue", () => {
+    const fd = new FormData();
+    fd.set("answer-q1", " yes ");
+    expect(buildAnswerRequest([{ id: "q1" }, { id: "q2" }], fd, "send")).toEqual({ answers: [{ id: "q1", text: "yes" }], done: false });
+    expect(buildAnswerRequest([{ id: "q1" }], fd, "continue")).toEqual({ answers: [{ id: "q1", text: "yes" }], done: true });
+    expect(buildAnswerRequest([{ id: "q1" }], new FormData(), "continue")).toEqual({ answers: [], done: true });
+  });
+  it("working titles for the new steps", () => {
+    expect(foundationWorking("Interview", "reviewing answers")).toBe("Reading your answers…");
+    expect(foundationWorking("Research")).toBe("Searching the web…");
+    expect(workingCopy("Interview", "reviewing answers").title).toBe("Interview is working");
   });
 });

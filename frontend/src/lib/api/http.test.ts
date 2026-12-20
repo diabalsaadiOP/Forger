@@ -25,6 +25,12 @@ describe("document and answer calls", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/projects/billing/documents"), expect.objectContaining({ method: "POST", body: '{"name":"spec.md","contentBase64":"aGk="}' }));
     await httpApi.answerRun("run-1", [{ id: "q1", text: "x" }]);
     expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/runs/run-1/answers"), expect.objectContaining({ body: '{"answers":[{"id":"q1","text":"x"}]}' }));
+    await httpApi.answerRun("run-1", [], true);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/runs/run-1/answers"), expect.objectContaining({ body: '{"answers":[],"done":true}' }));
+    await httpApi.resumeRun("run-1");
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/runs/run-1/resume"), expect.objectContaining({ method: "POST" }));
+    await httpApi.saveChatToProject("m 1", "billing");
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/chat/messages/m%201/save"), expect.objectContaining({ body: '{"projectId":"billing"}' }));
     reply(400, { message: "Files of that type are not accepted." });
     await expect(httpApi.uploadDocument("billing", { name: "a.exe", contentBase64: "" })).rejects.toThrow("not accepted");
   });

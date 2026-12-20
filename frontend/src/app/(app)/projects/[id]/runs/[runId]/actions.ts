@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { api } from "@/lib/api";
-import { collectAnswers, MAX_ANSWER } from "@/lib/foundation";
+import { buildAnswerRequest, MAX_ANSWER } from "@/lib/foundation";
 import { parseDecision } from "@/lib/run-input";
 
 export type ActionState = { error?: string; note?: string; answers?: Record<string, string> };
@@ -25,19 +25,31 @@ export async function decideRunAction(projectId: string, runId: string, subject:
   return {};
 }
 
-/** Sends the founder's answers to the foundation interview; `skip` sends none, which the server records as "I don't know". */
+/** Sends the founder's answers to the interview; "continue" also tells the server to move on to the next step now. */
 export async function answerRunAction(projectId: string, runId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
   const run = await api.getRun(runId);
   if (!run || run.projectId !== projectId) return { error: "This run no longer exists." };
-  const answers = collectAnswers(run.foundation?.questions ?? [], formData, formData.get("intent") === "skip");
+  const { answers, done } = buildAnswerRequest(run.foundation?.questions ?? [], formData, String(formData.get("intent") ?? ""));
   const kept = Object.fromEntries(answers.map((a) => [a.id, a.text])); // so a failed send does not lose what was typed
   if (answers.some((a) => a.text.length > MAX_ANSWER)) return { error: `Keep each answer under ${MAX_ANSWER} characters.`, answers: kept };
   try {
-    await api.answerRun(runId, answers);
+    await api.answerRun(runId, answers, done);
   } catch (e) {
     return { error: message(e), answers: kept };
   }
   revalidatePath(`/projects/${projectId}/runs/${runId}`);
+  return {};
+}
+
+/** Continues a failed or cancelled run where it stopped. */
+export async function resumeRunAction(projectId: string, runId: string): Promise<ActionState> {
+  try {
+    await api.resumeRun(runId);
+  } catch (e) {
+    return { error: message(e) };
+  }
+  revalidatePath(`/projects/${projectId}/runs/${runId}`);
+  revalidatePath("/projects"); // the lists show the run as running again
   return {};
 }
 

@@ -1,9 +1,10 @@
 import { Badge } from "@/components/ui/badge";
+import { DesignScreens } from "@/components/ui/design-screens";
 import { Markdown } from "@/components/ui/markdown";
 import { withoutScoreTables } from "@/lib/foundation";
 import { Table } from "@/components/ui/table";
 import type { AuthGate, FoundationDraft, FoundationState } from "@/lib/api/types";
-import { formatAverage, liftAdvice, scoreWord } from "@/lib/foundation";
+import { CONFIDENCE_TARGET, confidenceView, formatAverage, liftAdvice, scoreWord } from "@/lib/foundation";
 import { AnswersForm, ApprovalFooter } from "./run-actions";
 
 const panel = "flex min-w-0 flex-[999_1_460px] flex-col rounded-lg border border-border bg-panel";
@@ -18,10 +19,36 @@ export function AnswersPanel({ foundation, projectId, runId }: { foundation: Fou
           Questions before we continue
         </h2>
         {foundation.reason && <p className="m-0 text-[13px] leading-normal text-text3">{foundation.reason}</p>}
+        <Understanding foundation={foundation} />
         <p className="m-0 text-[13px] leading-normal text-muted">Answer what you can. A question you leave empty is recorded as &quot;I don&apos;t know&quot;.</p>
       </div>
       <AnswersForm projectId={projectId} runId={runId} questions={foundation.questions ?? []} />
     </section>
+  );
+}
+
+/** How sure the interview is: a number, a word and a bar (never the bar alone), the round, and what Forger has understood so far. */
+function Understanding({ foundation }: { foundation: FoundationState }) {
+  const c = confidenceView(foundation.confidence);
+  return (
+    <div className="flex flex-col gap-2 rounded-[9px] border border-border bg-bg2 px-3.5 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
+        <span className="font-semibold text-text">Round {foundation.rounds}</span>
+        {c && (
+          <span className="text-text2">
+            Forger understands about <strong className="text-text">{c.percent}%</strong> of what it needs · {c.word}
+          </span>
+        )}
+      </div>
+      {c && (
+        <div role="progressbar" aria-label="How much of what it needs Forger understands" aria-valuemin={0} aria-valuemax={100} aria-valuenow={c.percent} aria-valuetext={`${c.percent}%, ${c.word}`} className="relative h-2 overflow-hidden rounded-full bg-border">
+          <div className={`h-full rounded-full ${c.percent >= CONFIDENCE_TARGET ? "bg-good" : "bg-info"}`} style={{ width: `${c.percent}%` }} />
+          <span aria-hidden className="absolute inset-y-0 w-px bg-text3" style={{ left: `${CONFIDENCE_TARGET}%` }} />
+        </div>
+      )}
+      {c && <span className="text-xs text-muted">The interview asks again until it is {CONFIDENCE_TARGET}% sure, or until you continue.</span>}
+      {foundation.understood && <p className="m-0 text-[13px] leading-normal text-text2">{foundation.understood}</p>}
+    </div>
   );
 }
 
@@ -108,7 +135,23 @@ export function ReviewPanel({ draft, projectId, runId }: { draft: FoundationDraf
       </div>
       <div className="flex flex-col gap-5 p-5">
         {draft.gate && <AuthenticityCheck gate={draft.gate} />}
-        <Markdown text={draft.gate ? withoutScoreTables(draft.content) : draft.content} headingStart={3} />
+        {draft.kind === "design" && draft.screensFailed && (
+          <p role="note" className="m-0 rounded-[9px] border border-warn bg-warn/3 px-3.5 py-3 text-[13px] leading-normal text-text2">
+            <span aria-hidden className="text-warn">◆ </span>
+            The screens could not be drawn this time. Send the draft back to try again.
+          </p>
+        )}
+        {draft.screens && draft.screens.length > 0 && <DesignScreens screens={draft.screens} />}
+        {draft.screens && draft.screens.length > 0 ? (
+          <details className="group rounded-[9px] border border-border">
+            <summary className="cursor-pointer px-3.5 py-2.5 text-[13px] font-medium text-text2 focus-visible:outline-2 focus-visible:outline-accent">Design document</summary>
+            <div className="border-t border-border p-4">
+              <Markdown text={draft.content} headingStart={4} />
+            </div>
+          </details>
+        ) : (
+          <Markdown text={draft.gate ? withoutScoreTables(draft.content) : draft.content} headingStart={3} />
+        )}
       </div>
       <ApprovalFooter projectId={projectId} runId={runId} subject="document" />
     </section>

@@ -18,12 +18,13 @@ export function foundationView(run: Pick<RunDetail, "status" | "foundation">): F
   return { kind: "none" };
 }
 
-const KIND = { business: "Business", authenticity: "Authenticity", design: "Design" } as const;
+const KIND = { business: "Business", authenticity: "Authenticity", design: "Design", research: "Research" } as const;
 
 /** Heading for the working panel; null when the stage is not a foundation step. */
-export function foundationWorking(stage: string): string | null {
+export function foundationWorking(stage: string, meta?: string): string | null {
   const s = stage.trim().toLowerCase();
-  if (s === "interview") return "Preparing the interview questions…";
+  if (s === "interview") return /answers/i.test(meta ?? "") ? "Reading your answers…" : "Preparing the interview questions…";
+  if (s === "research") return "Searching the web…";
   for (const [k, label] of Object.entries(KIND)) if (s === k) return `Writing the ${label} document…`;
   return null;
 }
@@ -53,6 +54,20 @@ export function liftAdvice(gate: AuthGate): string {
   return parts.join("; ") || "nothing is flagged";
 }
 
+export const CONFIDENCE_TARGET = 90; // the interview keeps asking until it is this sure, or the founder continues
+
+/** The interview's confidence as a percent and a word (the bar never carries it by color alone). */
+export function confidenceView(confidence: number | undefined): { percent: number; word: string } | null {
+  if (typeof confidence !== "number" || Number.isNaN(confidence)) return null;
+  const percent = Math.max(0, Math.min(100, Math.round(confidence)));
+  return { percent, word: percent >= CONFIDENCE_TARGET ? "Confident" : percent >= 70 ? "Nearly there" : percent >= 40 ? "Getting there" : "Just starting" };
+}
+
+/** What the answers form sends: the typed answers, and `done` when the founder continues to the next step now. */
+export function buildAnswerRequest(questions: { id: string }[], form: FormData, intent: string): { answers: { id: string; text: string }[]; done: boolean } {
+  return { answers: collectAnswers(questions, form, false), done: intent === "continue" };
+}
+
 /** One answer per question that has text; a question left out is recorded by the server as "I don't know". */
 export function collectAnswers(questions: { id: string }[], form: FormData, skip: boolean): { id: string; text: string }[] {
   if (skip) return [];
@@ -79,8 +94,8 @@ export type FoundationPreviewRow = { label: string; text: string; runs: boolean 
  * What the Business, Authenticity and Design workflow will do on a new run, for the New run form: the first run of a project writes everything,
  * the interview-based persona choice interviews again and rewrites Authenticity, and otherwise a triage decides after the run starts.
  */
-export function foundationPreview(documents: { kind: FoundationKind; version: number }[], personaId: string): FoundationPreviewRow[] {
-  const have = new Map(documents.map((d) => [d.kind, d.version]));
+export function foundationPreview(documents: { kind: FoundationKind; version: number }[], personaId: string, research?: { available: boolean }): FoundationPreviewRow[] {
+  const have = new Map(documents.filter((d) => d.kind !== "research").map((d) => [d.kind, d.version]));
   const first = have.size === 0;
   const again = personaId === INTERVIEW_PERSONA;
   const interview: FoundationPreviewRow = first
@@ -95,5 +110,11 @@ export function foundationPreview(documents: { kind: FoundationKind; version: nu
     if (kind === "authenticity" && again) return { label, text: `Approved v${v}: rewritten from your answers, and the persona with it`, runs: true };
     return { label, text: `Approved v${v}: refreshed only if the change needs it`, runs: false };
   });
-  return [interview, ...docs];
+  // Research runs with the interview (same rule) and only when web search is on; the row is absent when the backend does not say.
+  const found: FoundationPreviewRow[] = !research
+    ? []
+    : research.available
+      ? [{ label: "Research", text: "Searches the web for what the interview leaves open", runs: interview.runs }]
+      : [{ label: "Research", text: "Off: no search key is set (TAVILY_API_KEY in backend/.env)", runs: false }];
+  return [interview, ...found, ...docs];
 }

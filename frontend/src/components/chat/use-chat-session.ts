@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatMessage, ChatSource, ToolCall } from "@/lib/api/types";
 import { ChatRequestError, streamChat } from "@/lib/chat-live";
-import { chunkText, pause } from "@/lib/chat-stream";
+import { chunkText, pause, webReply } from "@/lib/chat-stream";
 
 export const MAX_MESSAGE = 4000;
 export type LiveMessage = ChatMessage & { failed?: string }; // failed: why the reply broke off
@@ -15,7 +15,7 @@ type Options = {
   /** Set for a project chat; absent for the workspace chat. */
   projectId?: string;
   /** The JSON body of the POST, built when a message is sent. */
-  buildBody: (text: string) => object;
+  buildBody: (text: string, webSearch: boolean) => object;
   speaker: () => string;
   /** Shown in mock mode. */
   mockReply: { toolCalls: ToolCall[]; text: string; sources: ChatSource[] };
@@ -31,6 +31,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
   const [sendError, setSendError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [web, setWeb] = useState(false); // "Search the web for this message": asked per message, never remembered
   const controller = useRef<AbortController | null>(null);
   const alive = useRef(true);
   const generation = useRef(0); // bumped by reset(): a reply that started before it must not touch the new chat
@@ -50,27 +51,28 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
     if (touched.current) endRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
 
-  async function sendMock(text: string, spk: string, id: number) {
+  async function sendMock(text: string, spk: string, id: number, webSearch: boolean) {
+    const answer = webSearch ? webReply : mockReply;
     const gen = generation.current;
     const stale = () => !alive.current || generation.current !== gen;
     try {
       await pause(500); // model "thinking" before the first token
       if (stale()) return;
-      const reply: ChatMessage = { id: `a${id}`, role: "assistant", text: "", speaker: spk, toolCalls: mockReply.toolCalls };
+      const reply: ChatMessage = { id: `a${id}`, role: "assistant", text: "", speaker: spk, toolCalls: answer.toolCalls };
       setMessages((m) => [...m, reply]);
-      for (const chunk of chunkText(mockReply.text)) {
+      for (const chunk of chunkText(answer.text)) {
         await pause(35);
         if (stale()) return;
         setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, text: x.text + chunk } : x)));
       }
-      setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, sources: mockReply.sources } : x)));
-      onFinished?.({ question: text, answer: mockReply.text });
+      setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, sources: answer.sources } : x)));
+      onFinished?.({ question: text, answer: answer.text });
     } finally {
       if (!stale()) setStreaming(false);
     }
   }
 
-  async function sendLive(text: string, spk: string, id: number, apiUrl: string) {
+  async function sendLive(text: string, spk: string, id: number, apiUrl: string, webSearch: boolean) {
     const gen = generation.current;
     const stale = () => !alive.current || generation.current !== gen;
     const replyId = `a${id}`;
@@ -85,7 +87,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
     let accepted = false;
     let answered: string | undefined;
     try {
-      for await (const e of streamChat({ apiUrl, projectId, body: buildBody(text), signal: ctl.signal })) {
+      for await (const e of streamChat({ apiUrl, projectId, body: buildBody(text, webSearch), signal: ctl.signal })) {
         if (stale()) return;
         if (!accepted) {
           accepted = true;
@@ -110,6 +112,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
         // Nothing was sent: take the optimistic message back and give the text back to the box.
         setMessages((all) => all.filter((x) => x.id !== `u${id}`));
         setDraft(text);
+        setWeb(webSearch);
         setSendError(e.message);
       } else {
         patch((m) => ({ ...m, failed: "The connection dropped." }));
@@ -125,11 +128,13 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
     touched.current = true;
     const id = ++counter.current;
     const spk = speaker();
+    const webSearch = web;
     setDraft("");
+    setWeb(false);
     setSendError(null);
     setStreaming(true);
     setMessages((m) => [...m, { id: `u${id}`, role: "user", text }]);
-    await (live ? sendLive(text, spk, id, live.apiUrl) : sendMock(text, spk, id));
+    await (live ? sendLive(text, spk, id, live.apiUrl, webSearch) : sendMock(text, spk, id, webSearch));
   }
 
   /** Drops the broken reply and its question, then asks again. */
@@ -161,6 +166,8 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
     messages,
     draft,
     setDraft,
+    web,
+    setWeb,
     streaming,
     sendError,
     send,

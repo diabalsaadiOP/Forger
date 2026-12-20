@@ -60,6 +60,8 @@ export type WorkingCopy ={ title: string; body: string };
 /** Heading and sentence for the "working" panel, from the stage and its meta (the phase the backend reports). */
 export function workingCopy(stage: string, meta?: string): WorkingCopy {
   const t = `${meta ?? ""} ${stage}`;
+  // The foundation steps first: "reviewing answers" must not read as the Review agent.
+  if (/^(interview|research|business|authenticity|design)$/i.test(stage.trim())) return { title: `${stage} is working`, body: "This page updates by itself when the stage changes." };
   if (/prepar|sandbox/i.test(t)) return { title: "Preparing the sandbox", body: "Forger is cloning the repository into an isolated sandbox." };
   if (/install/i.test(t)) return { title: "Installing dependencies", body: "The project's dependencies are installed once, then the network is switched off for everything that runs after." };
   if (/publish/i.test(t)) return { title: "Publishing the branch", body: "The change is applied to a new branch and pushed to the repository." };
@@ -69,3 +71,6 @@ export function workingCopy(stage: string, meta?: string): WorkingCopy {
   if (/architect/i.test(t)) return { title: "The architect is writing the plan", body: "It reads your request and the project's code and decisions, then proposes a plan for you to approve." };
   return { title: `${stage} is working`, body: "This page updates by itself when the stage changes." };
 }
+
+/** A failed or cancelled run can be resumed where it stopped. */
+export const canResume = (status: string) => status === "failed" || status === "cancelled";

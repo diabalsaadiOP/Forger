@@ -1,5 +1,5 @@
-import { findMockThread, latestMockThread, listMockThreads, type MockThread } from "./mock-chat";
-import { foundationDocuments, mockDocsApi, removeMockDocs } from "./mock-docs";
+import { findMockThread, savedAnswerTitle, latestMockThread, listMockThreads, type MockThread } from "./mock-chat";
+import { addMockUpload, foundationDocuments, mockDocsApi, removeMockDocs } from "./mock-docs";
 import { INTERVIEW_PERSONA } from "../persona-input";
 import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
@@ -48,6 +48,7 @@ const projects = (): Project[] => [
 const runs = (): RunSummary[] => [
   { id: "run-142", projectId: "client-portal", projectName: "Client portal", request: "Add SSO login with Google", status: "waiting", stage: "Approval gate", branch: "forger/run-142", startedAt: ago(12 * MIN) },
   { id: "run-141", projectId: "billing", projectName: "Billing service", request: "Retry failed webhooks with backoff", status: "running", stage: "QA", branch: "forger/run-141", startedAt: ago(3 * MIN) },
+  { id: "run-138", projectId: "billing", projectName: "Billing service", request: "Add refunds endpoint", status: "failed", stage: "Dev", branch: "forger/run-138", startedAt: ago(5 * 60 * MIN) },
   { id: "run-139", projectId: "billing", projectName: "Billing service", request: "Export invoices as CSV", status: "done", stage: "Done", branch: "forger/run-139", startedAt: ago(DAY) },
 ];
 
@@ -118,6 +119,7 @@ const findProject = (id: string) => allProjects().find((p) => p.id === id);
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "") || "project";
 
 const projectChat = (project: Project, thread?: MockThread): ChatThread => ({
+  webSearch: { available: true },
   project,
   title: thread?.title ?? "New chat",
   roles: roles.map((r) => ({ role: r.role, label: r.label.replace(/^\d · /, "") })),
@@ -131,6 +133,7 @@ const projectChat = (project: Project, thread?: MockThread): ChatThread => ({
 const workspaceChat = (thread?: MockThread): WorkspaceChatThread => {
   const list = empty() ? [] : projects();
   return {
+    webSearch: { available: true }, // mock: web search is on
     title: thread?.title ?? "New chat",
     models: [
       { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite · Google" },
@@ -192,7 +195,7 @@ export const mockApi: ForgerApi = {
       // the project's own persona first, so it is the default
       personas: projectPersonas(project.id).sort((a, b) => Number(b.id === project.persona.id) - Number(a.id === project.persona.id)),
       roles,
-      foundation: { documents: foundationDocuments(project.id) },
+      foundation: { documents: foundationDocuments(project.id), research: { available: true } },
       tools: { skills: { total: project.skillCount, team: project.skillCount - 5, project: 5 }, mcpServers: ["github", "postgres", "figma"].slice(0, project.mcpCount), needsApproval: ["postgres.execute"] },
       similarRuns: [
         { project: "Billing service", title: "Add SAML login", ref: "ADR-012" },
@@ -228,6 +231,13 @@ export const mockApi: ForgerApi = {
   async getWorkspaceChatThread(conversationId) {
     const thread = findMockThread(null, conversationId);
     return thread ? workspaceChat(thread) : null;
+  },
+  async saveChatToProject(messageId, projectId) {
+    const project = findProject(projectId);
+    if (!project) throw new Error("Project not found.");
+    const title = savedAnswerTitle(messageId);
+    const doc = addMockUpload(projectId, `${title}.md`, `# ${title}\n\nSaved from a chat answer.`);
+    return { id: doc.id, title, projectId, projectName: project.name };
   },
   async listChatThreads() {
     return listMockThreads(null);

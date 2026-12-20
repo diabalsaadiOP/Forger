@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { FoundationQuestion } from "@/lib/api/types";
 import { MAX_ANSWER } from "@/lib/foundation";
-import { answerRunAction, cancelRunAction, decideRunAction, type ActionState } from "./actions";
+import { answerRunAction, cancelRunAction, decideRunAction, resumeRunAction, type ActionState } from "./actions";
 
 /** Footer of the plan panel or a foundation document panel: optional note, Approve, Send back. The note is the reason when sending back. */
 export function ApprovalFooter({ projectId, runId, subject = "plan" }: { projectId: string; runId: string; subject?: "plan" | "document" }) {
@@ -74,14 +74,37 @@ export function AnswersForm({ projectId, runId, questions }: { projectId: string
           {state.error}
         </span>
       )}
+      <p className="m-0 text-[12.5px] leading-normal text-muted">
+        &quot;Send answers&quot;: if Forger is still under 90% sure, it asks again, and keeps asking until it is 90% sure or you continue. &quot;Continue to the next step&quot; moves on now with whatever you typed.
+      </p>
       <div className="flex flex-wrap gap-2.5">
         <Button type="submit" name="intent" value="send" disabled={pending} className="h-10 px-[18px] disabled:opacity-60">
           {pending ? "Sending…" : "Send answers"}
         </Button>
-        <Button type="submit" name="intent" value="skip" variant="secondary" disabled={pending} className="h-10 disabled:opacity-60">
-          Skip: I don&apos;t know
+        <Button type="submit" name="intent" value="continue" variant="secondary" disabled={pending} className="h-10 disabled:opacity-60">
+          Continue to the next step
         </Button>
       </div>
+    </form>
+  );
+}
+
+/** Resume a failed or cancelled run: it continues where it stopped, nothing starts over. */
+export function ResumeRunButton({ projectId, runId }: { projectId: string; runId: string }) {
+  const [state, action, pending] = useActionState<ActionState, FormData>(resumeRunAction.bind(null, projectId, runId), {});
+  return (
+    <form action={action} className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={pending} className="disabled:opacity-60">
+          {pending ? "Resuming…" : "Resume run"}
+        </Button>
+        <span className="text-[13px] text-text3">Continues where it stopped; nothing starts over.</span>
+      </div>
+      {state.error && (
+        <span role="alert" className="text-[12.5px] text-bad">
+          {state.error}
+        </span>
+      )}
     </form>
   );
 }

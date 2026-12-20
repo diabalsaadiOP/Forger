@@ -13,8 +13,8 @@ import { personaLabel } from "@/lib/persona-input";
 import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
 import { foundationNote, foundationView, foundationWorking } from "@/lib/foundation";
 import { statusPresentation } from "@/lib/run-poll";
-import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy } from "@/lib/run-view";
-import { ApprovalFooter, CancelRunButton, CopyBranchButton } from "./run-actions";
+import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy, canResume } from "@/lib/run-view";
+import { ApprovalFooter, CancelRunButton, CopyBranchButton, ResumeRunButton } from "./run-actions";
 import { AnswersPanel, ReviewPanel } from "./foundation-panels";
 import { RunProgress } from "./run-progress";
 import { UsageByAgent } from "@/components/ui/usage-table";
@@ -175,7 +175,7 @@ function ContextAside({ plan }: { plan: RunPlan }) {
 function WorkingPanel({ run }: { run: RunDetail }) {
   const meta = run.stages.find((s) => s.state === "current")?.meta;
   const copy = workingCopy(run.stage, meta);
-  const title = foundationWorking(run.stage) ?? copy.title;
+  const title = foundationWorking(run.stage, meta) ?? copy.title;
   const body = copy.body;
   return (
     <section aria-label="Run progress" role="status" className="flex min-w-0 flex-[999_1_460px] flex-col gap-2 rounded-lg border border-border bg-panel px-5 py-6">
@@ -202,6 +202,7 @@ function EndedNotice({ run, projectId }: { run: RunDetail; projectId: string }) 
         {failed ? `This run failed at ${run.stage}` : "This run was cancelled"}
       </div>
       {run.notice && <p className="m-0 break-words text-[13.5px] leading-normal text-text2">{run.notice}</p>}
+      {canResume(run.status) && <ResumeRunButton projectId={projectId} runId={run.id} />}
       <Link href={`/projects/${projectId}`} className="w-fit text-[13px] text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
         Back to {run.projectName}
       </Link>
