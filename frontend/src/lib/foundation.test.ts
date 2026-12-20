@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { FoundationState, RunDetail } from "./api/types";
+import { authGate } from "./api/mock-foundation";
+import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord } from "./foundation";
+import { statusPresentation, shouldPoll } from "./run-poll";
+import { workingCopy } from "./run-view";
+
+const f = (over: Partial<FoundationState> = {}): FoundationState => ({ kinds: ["business"], interview: true, reason: "First run", step: "interview", rounds: 1, qa: [], approved: [], ...over });
+const run = (status: RunDetail["status"], foundation?: FoundationState) => ({ status, foundation });
+
+describe("foundationView", () => {
+  it("maps gate and status to the panel", () => {
+    expect(foundationView(run("waiting", f({ gate: "answers", questions: [] })))).toEqual({ kind: "answers" });
+    expect(foundationView(run("waiting", f({ gate: "review", draft: { kind: "business", title: "T", content: "x" } })))).toEqual({ kind: "review" });
+    expect(foundationView(run("running", f({ step: "business" })))).toEqual({ kind: "working" });
+  });
+  it("shows nothing for older runs, the plan gate and a finished workflow", () => {
+    expect(foundationView(run("waiting"))).toEqual({ kind: "none" });
+    expect(foundationView(run("waiting", f({ step: "done" })))).toEqual({ kind: "none" });
+    expect(foundationView(run("running", f({ step: "done" })))).toEqual({ kind: "none" });
+    expect(foundationView(run("cancelled", f({ gate: "answers" })))).toEqual({ kind: "none" });
+  });
+});
+
+describe("working copy and notes", () => {
+  it("names the document being written", () => {
+    expect(foundationWorking("Interview")).toBe("Preparing the interview questions…");
+    expect(foundationWorking("Business")).toBe("Writing the Business document…");
+    expect(foundationWorking("Design")).toBe("Writing the Design document…");
+    expect(foundationWorking("Dev")).toBeNull();
+    expect(workingCopy("Business").body).toMatch(/updates by itself/);
+  });
+  it("one muted line for an empty workflow, one for what was approved", () => {
+    expect(foundationNote(f({ kinds: [], reason: "Nothing new", step: "done" }))).toBe("Foundation: Nothing new");
+    expect(foundationNote(f({ kinds: [], reason: "" }))).toBeNull();
+    expect(foundationNote(f({ step: "done", approved: ["business", "design"] }))).toBe("Approved this run: Business, Design");
+    expect(foundationNote(f({ step: "business", approved: [] }))).toBeNull();
+    expect(foundationNote(undefined)).toBeNull();
+  });
+});
+
+describe("run polling and status for the new stages", () => {
+  it("polls while a foundation step works, not while it waits for the founder", () => {
+    expect(shouldPoll("running", false)).toBe(true);
+    expect(shouldPoll("waiting", false)).toBe(false);
+  });
+  it("says what the founder is asked for", () => {
+    expect(statusPresentation("waiting", "Interview questions", "answers").label).toBe("Waiting for your answers");
+    expect(statusPresentation("waiting", "Business review", "review").label).toBe("Waiting for your review");
+    expect(statusPresentation("waiting", "Approval gate").label).toBe("Waiting for your approval");
+    expect(statusPresentation("running", "Business").label).toBe("Running · Business");
+  });
+});
+
+describe("authenticity helpers", () => {
+  it("words for scores and the average", () => {
+    expect([0, 1, 2].map(scoreWord)).toEqual(["Generic", "Assumed", "Evidenced"]);
+    expect(formatAverage(1.3125)).toBe("1.31 of 3");
+  });
+  it("tells what would lift a gate that does not pass", () => {
+    const gate = authGate();
+    expect(gate.passed).toBe(false);
+    const advice = liftAdvice(gate);
+    expect(advice).toMatch(/rule 1/);
+    expect(advice).toContain(gate.failing[0]!.name);
+    expect(liftAdvice({ ...gate, rules: [], failing: [] })).toBe("nothing is flagged");
+  });
+});
+
+describe("collectAnswers", () => {
+  const qs = [{ id: "q1" }, { id: "q2" }];
+  const form = (o: Record<string, string>) => Object.entries(o).reduce((fd, [k, v]) => (fd.set(k, v), fd), new FormData());
+  it("sends the non-empty answers, trimmed, and nothing when skipped", () => {
+    expect(collectAnswers(qs, form({ "answer-q1": " yes ", "answer-q2": "  " }), false)).toEqual([{ id: "q1", text: "yes" }]);
+    expect(collectAnswers(qs, form({ "answer-q1": "yes" }), true)).toEqual([]);
+  });
+  it("ignores fields that are not questions of this run", () => {
+    expect(collectAnswers(qs, form({ "answer-zzz": "x" }), false)).toEqual([]);
+  });
+});

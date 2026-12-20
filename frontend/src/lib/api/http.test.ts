@@ -17,6 +17,19 @@ describe("repo token calls", () => {
   });
 });
 
+describe("document and answer calls", () => {
+  it("uploads as JSON, answers a run, and surfaces the server's 400 message", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 1 }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await httpApi.uploadDocument("billing", { name: "spec.md", contentBase64: "aGk=" });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/projects/billing/documents"), expect.objectContaining({ method: "POST", body: '{"name":"spec.md","contentBase64":"aGk="}' }));
+    await httpApi.answerRun("run-1", [{ id: "q1", text: "x" }]);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining("/api/runs/run-1/answers"), expect.objectContaining({ body: '{"answers":[{"id":"q1","text":"x"}]}' }));
+    reply(400, { message: "Files of that type are not accepted." });
+    await expect(httpApi.uploadDocument("billing", { name: "a.exe", contentBase64: "" })).rejects.toThrow("not accepted");
+  });
+});
+
 describe("project create and delete calls", () => {
   it("POSTs the project, DELETEs it (204 has no body) and surfaces the backend's message", async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ id: "x" }), { status: 201 })));

@@ -92,6 +92,43 @@ export type RunResult = {
   patchAvailable?: boolean; // true when GET /api/runs/:id/patch answers 200
 };
 
+export type FoundationKind = "business" | "authenticity" | "design";
+export type FoundationQuestion = { id: string; text: string; why: string };
+/** The authenticity check: pass rules 1..4 and the average are computed by the server. Scores are 0 generic, 1 assumed, 2 evidenced. */
+export type AuthGate = {
+  passed: boolean;
+  average: number;
+  rules: { n: number; text: string; ok: boolean }[];
+  failing: { id: number; name: string; score: number }[]; // weakest first
+  dimensions: { id: number; name: string; lens: string; score: number; summary: string }[];
+};
+export type FoundationDraft = { kind: FoundationKind; title: string; content: string /* markdown */; gate?: AuthGate /* authenticity only */ };
+/** The workflow before the Architect: Interview, then Business, Authenticity and Design, each ending at a founder gate. Absent on older runs. */
+export type FoundationState = {
+  kinds: FoundationKind[]; // what this run (re)writes; empty: nothing needed
+  interview: boolean;
+  reason: string;
+  step: "interview" | FoundationKind | "done";
+  rounds: number;
+  gate?: "answers" | "review"; // set while the run waits for the founder
+  questions?: FoundationQuestion[]; // when gate === "answers"
+  qa: { question: string; answer: string }[];
+  draft?: FoundationDraft; // when gate === "review"
+  approved: FoundationKind[];
+  feedback?: string;
+};
+
+export type ProjectDoc = {
+  id: number;
+  kind: "upload" | FoundationKind;
+  title: string;
+  status: "approved" | "none";
+  version: number;
+  chars: number;
+  updatedAt: string;
+  content?: string; // only from getDocument
+};
+
 export type RunDetail = {
   id: string;
   projectId: string;
@@ -109,6 +146,7 @@ export type RunDetail = {
   plan?: RunPlan;
   result?: RunResult; // set when done
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
+  foundation?: FoundationState; // absent on runs from before the foundation workflow
   mode?: "sandbox" | "text"; // set once the build started; absent for seeded and mock runs (read as text)
 };
 
@@ -224,4 +262,13 @@ export interface ForgerApi {
   clearRepoToken(projectId: string): Promise<{ repoTokenSet: false }>;
   getProjectUsage(projectId: string): Promise<ProjectUsageReport | null>;
   getRunUsage(runId: string): Promise<UsageReport>;
+  /** Oldest first, without content. */
+  listDocuments(projectId: string): Promise<ProjectDoc[]>;
+  getDocument(projectId: string, docId: number): Promise<ProjectDoc | null>;
+  /** Rejects with the server's message (type, size, count limits). */
+  uploadDocument(projectId: string, input: { name: string; contentBase64: string }): Promise<ProjectDoc>;
+  /** Uploads only: a foundation document is refused. */
+  deleteDocument(projectId: string, docId: number): Promise<void>;
+  /** A question left out is recorded as "I don't know". */
+  answerRun(runId: string, answers: { id: string; text: string }[]): Promise<RunDetail>;
 }

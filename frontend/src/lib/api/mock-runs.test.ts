@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mockRunApi, startMockRun } from "./mock-runs";
 
 // The mock mirrors the backend rules the UI depends on: approve and send back only while waiting, cancel while waiting or running.
@@ -23,6 +23,36 @@ describe("mock run state machine", () => {
   it("a started run belongs to the project it was started from and waits at the gate", async () => {
     const id = startMockRun({ id: "billing", name: "Billing service", repoUrl: "github.com/optimum/billing", personaName: "Fintech API" }, "Add refunds");
     expect(await mockRunApi.getRun(id)).toMatchObject({ projectId: "billing", projectName: "Billing service", request: "Add refunds", status: "waiting" });
+  });
+
+  it("a project without documents goes Interview -> Business -> Authenticity -> Design -> plan gate, and approved documents are stored", async () => {
+    vi.useFakeTimers();
+    try {
+      const { mockDocsApi } = await import("./mock-docs");
+      const id = startMockRun({ id: "flow-test", name: "Flow", repoUrl: "github.com/a/b", personaName: "P" }, "Build it");
+      const first = (await mockRunApi.getRun(id))!;
+      expect(first).toMatchObject({ status: "waiting", stage: "Interview questions", foundation: { gate: "answers" } });
+      expect(first.stages.map((s) => s.label).slice(0, 5)).toEqual(["Interview", "Business", "Authenticity", "Design", "Architect"]);
+      await expect(mockRunApi.approveRun(id)).rejects.toThrow(/Answer the questions first/);
+      await mockRunApi.answerRun(id, [{ id: "q1", text: "Founders" }]);
+      expect(await mockRunApi.getRun(id)).toMatchObject({ status: "running", stage: "Business" });
+      for (const kind of ["Business", "Authenticity", "Design"]) {
+        vi.advanceTimersByTime(3000);
+        const run = (await mockRunApi.getRun(id))!;
+        expect(run).toMatchObject({ status: "waiting", stage: `${kind} review`, foundation: { gate: "review" } });
+        if (kind === "Authenticity") expect(run.foundation!.draft!.gate!.passed).toBe(false); // approvable anyway
+        await mockRunApi.approveRun(id);
+      }
+      expect(await mockRunApi.getRun(id)).toMatchObject({ status: "waiting", stage: "Approval gate", foundation: { step: "done", approved: ["business", "authenticity", "design"] } });
+      expect((await mockDocsApi.listDocuments("flow-test")).map((d) => d.kind)).toEqual(["design", "authenticity", "business"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a project that already has documents needs no foundation work", async () => {
+    const id = startMockRun({ id: "billing", name: "Billing service", repoUrl: "github.com/optimum/billing", personaName: "Fintech API" }, "Again");
+    expect((await mockRunApi.getRun(id))!.foundation).toMatchObject({ kinds: [], step: "done" });
   });
 
   it("an unknown run is null", async () => {

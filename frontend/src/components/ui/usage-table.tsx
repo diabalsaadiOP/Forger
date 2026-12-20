@@ -2,7 +2,7 @@ import { Table } from "@/components/ui/table";
 import type { UsageBySource } from "@/lib/api/types";
 import { formatTokenCount } from "@/lib/format";
 
-const AGENT: Record<string, string> = { architect: "Architect", dev: "Dev", qa: "QA", review: "Review", chat: "Chat" };
+const AGENT: Record<string, string> = { foundation: "Foundation", architect: "Architect", dev: "Dev", qa: "QA", review: "Review", chat: "Chat" };
 export const agentLabel = (source: string) => AGENT[source] ?? source;
 
 /** Tokens per agent: used on the project usage page and in a run's side panel. */

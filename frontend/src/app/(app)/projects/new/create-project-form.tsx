@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useActionState } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 import type { Persona } from "@/lib/api/types";
+import { afterCreateHref, UPLOAD_ACCEPT, validateUpload } from "@/lib/documents";
+import { uploadDocumentAction } from "../[id]/foundation/actions";
 import { createProjectAction, type CreateProjectState } from "./actions";
 
 const field = "w-full min-w-0 rounded-md border border-border2 bg-field px-3 py-2.5 text-text";
@@ -18,7 +21,28 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 }
 
 export function CreateProjectForm({ personas }: { personas: Persona[] }) {
-  const [state, action, pending] = useActionState<CreateProjectState, FormData>(createProjectAction, {});
+  const router = useRouter();
+  const [state, action, pending] = useActionState<CreateProjectState, FormData>(async (prev, formData) => {
+    // The files go one by one after the project exists, so one big request never has to carry them all.
+    const files = formData.getAll("documents").filter((f): f is File => f instanceof File && f.name !== "");
+    formData.delete("documents");
+    const name = String(formData.get("name") ?? "");
+    const repoUrl = String(formData.get("repoUrl") ?? "");
+    const personaId = String(formData.get("personaId") ?? "");
+    const bad = files.map((f) => ({ f, error: validateUpload(f) })).find((x) => x.error);
+    // shortcut: the chosen files are cleared when the form is shown again after an error; the user picks them again
+    if (bad) return { values: { name, repoUrl, personaId }, errors: { documents: `${bad.f.name}: ${bad.error}` } };
+    const created = await createProjectAction(prev, formData);
+    if (!created.projectId) return created;
+    let failed = 0;
+    for (const file of files) {
+      const body = new FormData();
+      body.set("file", file);
+      if ((await uploadDocumentAction(created.projectId, body)).error) failed++;
+    }
+    router.push(afterCreateHref(created.projectId, failed));
+    return created;
+  }, {});
   const { errors = {}, values } = state;
 
   return (
@@ -75,6 +99,23 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
           <FieldError id="persona-error" message={errors.personaId} />
         </label>
 
+        <label className="flex flex-col gap-1.5 text-[13px] text-muted">
+          Documents (optional)
+          <input
+            name="documents"
+            type="file"
+            multiple
+            accept={UPLOAD_ACCEPT}
+            aria-invalid={errors.documents ? true : undefined}
+            aria-describedby={errors.documents ? "documents-error documents-help" : "documents-help"}
+            className={`${field} text-[13px] file:mr-3 file:rounded file:border-0 file:bg-panel2 file:px-3 file:py-1.5 file:text-text ${errors.documents ? "border-bad" : ""}`}
+          />
+          <FieldError id="documents-error" message={errors.documents} />
+          <span id="documents-help" className="text-[12.5px]">
+            A spec, a brief or notes about the product (.md, .markdown, .txt, .csv, .json, .pdf, .docx; 5 MB each). Forger reads them to learn the product and keeps them with the project.
+          </span>
+        </label>
+
         {state.error && (
           <p role="alert" className="m-0 text-[13px] text-bad">
             {state.error}
@@ -82,8 +123,8 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
         )}
 
         <div className="flex flex-wrap gap-2.5">
-          <Button type="submit" disabled={pending} className="disabled:opacity-60">
-            {pending ? "Creating…" : "Create project"}
+          <Button type="submit" disabled={pending || !!state.projectId} className="disabled:opacity-60">
+            {pending || state.projectId ? "Creating…" : "Create project"}
           </Button>
           <Link href="/projects" className={buttonClasses("secondary")}>
             Cancel
