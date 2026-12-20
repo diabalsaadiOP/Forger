@@ -23,7 +23,7 @@ async function NewRun({ params }: { params: Promise<{ id: string }> }) {
       <h1 className="m-0 text-[26px] font-semibold tracking-[-0.01em]">New run</h1>
 
       <div className="flex flex-wrap items-start gap-6">
-        <RunForm projectId={project.id} personas={setup.personas} roles={setup.roles} defaultPersonaId={project.persona.id || INTERVIEW_PERSONA} />
+        <RunForm projectId={project.id} personas={setup.personas} roles={setup.roles} defaultPersonaId={project.persona.id || INTERVIEW_PERSONA} foundation={setup.foundation} />
 
         <aside aria-label="Run context" className="flex flex-[1_1_300px] flex-col gap-3.5">
           <Panel padded={false}>

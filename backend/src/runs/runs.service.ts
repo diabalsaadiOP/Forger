@@ -82,12 +82,13 @@ export class RunsService {
     const project = await this.requireProject(projectId);
     const view = await this.view.get(this.teamId, projectId);
     if (!view) throw new NotFoundException('Project not found.');
-    const [personas, roles, tools, last, similarRuns] = await Promise.all([
+    const [personas, roles, tools, last, similarRuns, docs] = await Promise.all([
       this.settings.personas(this.teamId, projectId),
       this.settings.roleSetups(this.teamId, projectId),
       this.settings.runTools(this.teamId, projectId),
       this.db.select({ last: runCounters.last }).from(runCounters).where(eq(runCounters.teamId, this.teamId)),
       this.similarRuns(projectId),
+      this.docs.list(this.teamId, projectId),
     ]);
     return {
       project: view,
@@ -100,6 +101,8 @@ export class RunsService {
       roles: this.connectedRoles(roles),
       tools,
       similarRuns,
+      // what the Business, Authenticity and Design workflow already has for this project (the form shows what a run will do)
+      foundation: { documents: docs.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind, version: d.version })) },
     };
   }
 

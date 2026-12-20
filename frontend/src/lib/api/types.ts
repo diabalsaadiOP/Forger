@@ -57,6 +57,8 @@ export type RunSetup = {
     needsApproval: string[];
   };
   similarRuns: { project: string; title: string; ref?: string }[];
+  /** The approved Business, Authenticity and Design documents the project already has. */
+  foundation?: { documents: { kind: FoundationKind; version: number }[] };
 };
 
 export type StartRunInput = { request: string; personaId?: string; /* omitted: the project's persona, or none */ models: Record<RunRole, string> };

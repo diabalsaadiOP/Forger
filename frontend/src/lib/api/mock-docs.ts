@@ -73,3 +73,6 @@ export const mockDocsApi: DocsApi = {
     docs.splice(i, 1);
   },
 };
+
+/** The approved foundation documents of a mock project, for the new-run form. */
+export const foundationDocuments = (projectId: string) => docsOf(projectId).filter((d) => d.kind !== "upload").map((d) => ({ kind: d.kind as FoundationKind, version: d.version }));

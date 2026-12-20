@@ -1,4 +1,5 @@
-import type { AuthGate, RunDetail } from "./api/types";
+import { INTERVIEW_PERSONA } from "./persona-input";
+import type { AuthGate, RunDetail, FoundationKind } from "./api/types";
 
 /** What the run page shows for the foundation workflow. Pure, so the mapping from stage and gate is tested. */
 export type FoundationView =
@@ -70,4 +71,29 @@ export const MAX_ANSWER = 4000; // shortcut: client-side limit chosen here; the 
 export function withoutScoreTables(markdown: string): string {
   const at = markdown.indexOf("## Profile and scores");
   return at < 0 ? markdown : markdown.slice(0, at).trimEnd();
+}
+
+export type FoundationPreviewRow = { label: string; text: string; runs: boolean };
+
+/**
+ * What the Business, Authenticity and Design workflow will do on a new run, for the New run form: the first run of a project writes everything,
+ * the interview-based persona choice interviews again and rewrites Authenticity, and otherwise a triage decides after the run starts.
+ */
+export function foundationPreview(documents: { kind: FoundationKind; version: number }[], personaId: string): FoundationPreviewRow[] {
+  const have = new Map(documents.map((d) => [d.kind, d.version]));
+  const first = have.size === 0;
+  const again = personaId === INTERVIEW_PERSONA;
+  const interview: FoundationPreviewRow = first
+    ? { label: "Interview", text: "Asks you what the repository and your documents do not answer", runs: true }
+    : again
+      ? { label: "Interview", text: "You chose the interview-based persona: it asks you again", runs: true }
+      : { label: "Interview", text: "Only on a project's first run", runs: false };
+  const docs = (["business", "authenticity", "design"] as const).map((kind): FoundationPreviewRow => {
+    const label = kind[0]!.toUpperCase() + kind.slice(1);
+    const v = have.get(kind);
+    if (!v) return { label, text: "Not written yet: written on this run", runs: true };
+    if (kind === "authenticity" && again) return { label, text: `Approved v${v}: rewritten from your answers, and the persona with it`, runs: true };
+    return { label, text: `Approved v${v}: refreshed only if the change needs it`, runs: false };
+  });
+  return [interview, ...docs];
 }

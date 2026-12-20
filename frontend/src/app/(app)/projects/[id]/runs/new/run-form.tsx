@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
-import type { Persona, RoleSetup } from "@/lib/api/types";
+import type { Persona, RoleSetup, RunSetup } from "@/lib/api/types";
+import { foundationPreview } from "@/lib/foundation";
 import { INTERVIEW_PERSONA } from "@/lib/persona-input";
 import { MAX_REQUEST } from "@/lib/run-input";
 import { takeRunRequest } from "@/lib/run-handoff";
@@ -12,7 +13,8 @@ import { startRunAction, type FormState } from "./actions";
 const select = "w-full rounded-[7px] border border-border2 bg-field px-2 py-[7px] text-text";
 const row = "grid grid-cols-[150px_1fr_1fr] items-center gap-3 px-4";
 
-export function RunForm({ projectId, personas, roles, defaultPersonaId }: { projectId: string; personas: Persona[]; roles: RoleSetup[]; defaultPersonaId: string }) {
+export function RunForm({ projectId, personas, roles, defaultPersonaId, foundation }: { projectId: string; personas: Persona[]; roles: RoleSetup[]; defaultPersonaId: string; foundation: RunSetup["foundation"] }) {
+  const [persona, setPersona] = useState(defaultPersonaId);
   const [state, action, pending] = useActionState<FormState, FormData>(startRunAction.bind(null, projectId), {});
   const request = useRef<HTMLTextAreaElement>(null);
 
@@ -52,7 +54,7 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId }: { proj
         <legend className="mb-2.5 font-semibold">Persona</legend>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-2.5">
           <label className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent">
-            <input type="radio" name="persona" value={INTERVIEW_PERSONA} defaultChecked={defaultPersonaId === INTERVIEW_PERSONA} className="mt-0.5 accent-accent" />
+            <input type="radio" name="persona" value={INTERVIEW_PERSONA} checked={persona === INTERVIEW_PERSONA} onChange={() => setPersona(INTERVIEW_PERSONA)} className="mt-0.5 accent-accent" />
             <span>
               <span className="block font-semibold">Interview-based</span>
               <span className="mt-[3px] block text-[12.5px] text-muted">Forger interviews you and writes the persona from your answers</span>
@@ -63,7 +65,7 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId }: { proj
               key={p.id}
               className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent"
             >
-              <input type="radio" name="persona" value={p.id} defaultChecked={p.id === defaultPersonaId} className="mt-0.5 accent-accent" />
+              <input type="radio" name="persona" value={p.id} checked={persona === p.id} onChange={() => setPersona(p.id)} className="mt-0.5 accent-accent" />
               <span>
                 <span className="block font-semibold">{p.name}</span>
                 <span className="mt-[3px] block text-[12.5px] text-muted">{p.summary}</span>
@@ -72,6 +74,23 @@ export function RunForm({ projectId, personas, roles, defaultPersonaId }: { proj
           ))}
         </div>
         {defaultPersonaId === INTERVIEW_PERSONA && <p className="m-0 text-[12.5px] text-muted">This project has no persona yet. Its first run interviews you and writes one.</p>}
+      </fieldset>
+
+      <fieldset className="m-0 min-w-0 border-0 p-0">
+        <legend className="mb-2.5 font-semibold">Before the Architect</legend>
+        <div className="rounded-[10px] border border-border bg-panel">
+          {foundationPreview(foundation?.documents ?? [], persona).map((r, i, all) => (
+            <div key={r.label} className={`grid grid-cols-[110px_1fr_auto] items-center gap-3 px-4 py-2.5 ${i < all.length - 1 ? "border-b border-divider" : ""}`}>
+              <span className="font-medium">{r.label}</span>
+              <span className="text-[12.5px] text-muted">{r.text}</span>
+              <span className={`whitespace-nowrap text-[12.5px] ${r.runs ? "text-info" : "text-muted"}`}>
+                <span aria-hidden>{r.runs ? "● " : "○ "}</span>
+                {r.runs ? "Runs" : "Skipped unless needed"}
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="m-0 mt-2 text-[12.5px] text-muted">Each of these ends at your approval and uses the Architect&apos;s model. Which documents a later run refreshes is decided from the size of the change.</p>
       </fieldset>
 
       <fieldset className="m-0 min-w-0 border-0 p-0">

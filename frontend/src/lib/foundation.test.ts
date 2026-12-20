@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FoundationState, RunDetail } from "./api/types";
 import { authGate } from "./api/mock-foundation";
-import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord, withoutScoreTables } from "./foundation";
+import { collectAnswers, foundationNote, foundationView, foundationWorking, formatAverage, liftAdvice, scoreWord, withoutScoreTables, foundationPreview } from "./foundation";
 import { statusPresentation, shouldPoll } from "./run-poll";
 import { workingCopy } from "./run-view";
 
@@ -88,5 +88,23 @@ describe("withoutScoreTables", () => {
     const doc = "# Authenticity profile\n\n## Rules for builders\n- ALWAYS: x\n\n## Design brief\nCalm.\n\n## Profile and scores\n| a |\n\n## Pass rules\n- Rule 1";
     expect(withoutScoreTables(doc)).toBe("# Authenticity profile\n\n## Rules for builders\n- ALWAYS: x\n\n## Design brief\nCalm.");
     expect(withoutScoreTables("# Business\ntext")).toBe("# Business\ntext");
+  });
+});
+
+describe("foundationPreview", () => {
+  const all = [{ kind: "business", version: 1 }, { kind: "authenticity", version: 2 }, { kind: "design", version: 1 }] as const;
+  it("the first run of a project writes everything, interview included", () => {
+    expect(foundationPreview([], "enterprise-saas").map((r) => [r.label, r.runs])).toEqual([["Interview", true], ["Business", true], ["Authenticity", true], ["Design", true]]);
+  });
+  it("later runs skip what is approved, and say which version", () => {
+    const rows = foundationPreview([...all], "enterprise-saas");
+    expect(rows.every((r) => !r.runs)).toBe(true);
+    expect(rows[2]!.text).toBe("Approved v2: refreshed only if the change needs it");
+  });
+  it("the interview-based persona choice interviews and rewrites Authenticity only", () => {
+    expect(foundationPreview([...all], "interview").map((r) => [r.label, r.runs])).toEqual([["Interview", true], ["Business", false], ["Authenticity", true], ["Design", false]]);
+  });
+  it("a missing document is written even on a later run", () => {
+    expect(foundationPreview([{ kind: "business", version: 1 }], "x").map((r) => [r.label, r.runs])).toEqual([["Interview", false], ["Business", false], ["Authenticity", true], ["Design", true]]);
   });
 });

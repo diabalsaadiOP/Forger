@@ -1,5 +1,5 @@
 import { findMockThread, latestMockThread, listMockThreads, type MockThread } from "./mock-chat";
-import { mockDocsApi, removeMockDocs } from "./mock-docs";
+import { foundationDocuments, mockDocsApi, removeMockDocs } from "./mock-docs";
 import { INTERVIEW_PERSONA } from "../persona-input";
 import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
@@ -192,6 +192,7 @@ export const mockApi: ForgerApi = {
       // the project's own persona first, so it is the default
       personas: projectPersonas(project.id).sort((a, b) => Number(b.id === project.persona.id) - Number(a.id === project.persona.id)),
       roles,
+      foundation: { documents: foundationDocuments(project.id) },
       tools: { skills: { total: project.skillCount, team: project.skillCount - 5, project: 5 }, mcpServers: ["github", "postgres", "figma"].slice(0, project.mcpCount), needsApproval: ["postgres.execute"] },
       similarRuns: [
         { project: "Billing service", title: "Add SAML login", ref: "ADR-012" },
