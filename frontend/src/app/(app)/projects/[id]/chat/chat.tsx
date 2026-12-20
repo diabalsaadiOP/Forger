@@ -3,27 +3,41 @@
 import Link from "next/link";
 import { useState } from "react";
 import { AssistantMessage, Composer, MessageLog, selectClass, UserMessage } from "@/components/chat/chat-parts";
+import { ChatHistory } from "@/components/chat/history";
+import { useChatHistory } from "@/components/chat/use-chat-history";
 import { MAX_MESSAGE, useChatSession } from "@/components/chat/use-chat-session";
-import type { ChatThread, RunRole } from "@/lib/api/types";
+import type { ChatThread, RunRole, ThreadSummary } from "@/lib/api/types";
+import type { OpenChat } from "@/lib/chat-history";
 import { cannedReply } from "@/lib/chat-stream";
 import { personaLabel } from "@/lib/persona-input";
 import { stashRunRequest } from "@/lib/run-handoff";
 
-export function Chat({ thread, live }: { thread: ChatThread; live?: { apiUrl: string } }) {
+export function Chat({ thread, threads, open, live }: { thread: ChatThread; threads: ThreadSummary[]; open: OpenChat; live?: { apiUrl: string } }) {
+  const basePath = `/projects/${thread.project.id}/chat`;
+  const history = useChatHistory({ basePath, projectId: thread.project.id, open, live: !!live });
   const [role, setRole] = useState<RunRole>(thread.defaultRole);
   const [modelId, setModelId] = useState(thread.defaultModelId);
   const chat = useChatSession({
     initial: thread.messages,
     live,
     projectId: thread.project.id,
-    buildBody: (text) => ({ role, modelId, text }),
+    buildBody: (text) => history.withTarget({ role, modelId, text }),
     speaker: () => `${thread.roles.find((r) => r.role === role)?.label} · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`,
     mockReply: cannedReply,
+    onAccepted: history.onAccepted,
+    onFinished: history.onFinished,
   });
   const { messages, last, streaming } = chat;
 
   return (
-    <div className="-mx-5 -my-8 flex min-h-screen min-w-0 flex-col md:-mx-10">
+    <div className="-mx-5 -my-8 flex min-h-screen min-w-0 flex-col md:-mx-10 md:flex-row">
+      <ChatHistory threads={threads} selectedId={open.selectedId} basePath={basePath} isNew={open.mode === "new"} />
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+      {open.notFound && (
+        <p role="status" className="m-0 border-b border-border bg-warn/3 px-5 py-2 text-[13px] text-text2 md:px-8">
+          That chat was not found.
+        </p>
+      )}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 md:px-8">
         <div className="min-w-0">
           <div className="text-[12.5px] text-muted">{thread.project.name}</div>
@@ -94,6 +108,7 @@ export function Chat({ thread, live }: { thread: ChatThread; live?: { apiUrl: st
         toolsLine={thread.toolsLine}
         placeholder="Ask about the code, past decisions, or start planning a change"
       />
+      </div>
     </div>
   );
 }

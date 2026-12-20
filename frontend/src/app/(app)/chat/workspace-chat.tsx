@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { AssistantMessage, Composer, MessageLog, selectClass, UserMessage } from "@/components/chat/chat-parts";
+import { ChatHistory } from "@/components/chat/history";
+import { useChatHistory } from "@/components/chat/use-chat-history";
 import { useChatSession } from "@/components/chat/use-chat-session";
-import type { WorkspaceChatThread } from "@/lib/api/types";
+import type { ThreadSummary, WorkspaceChatThread } from "@/lib/api/types";
+import type { OpenChat } from "@/lib/chat-history";
 import { workspaceReply } from "@/lib/chat-stream";
 
 const EXAMPLES = [
@@ -14,28 +17,21 @@ const EXAMPLES = [
   "Which decisions are recorded in the knowledge graph?",
 ];
 
-export function WorkspaceChat({ thread, live }: { thread: WorkspaceChatThread; live?: { apiUrl: string } }) {
+export function WorkspaceChat({ thread, threads, open, live }: { thread: WorkspaceChatThread; threads: ThreadSummary[]; open: OpenChat; live?: { apiUrl: string } }) {
   const [modelId, setModelId] = useState(thread.defaultModelId);
   const [scope, setScope] = useState(""); // "": all projects
-  const fresh = useRef(false); // the next message starts a new conversation on the server
+  const history = useChatHistory({ basePath: "/chat", projectId: null, open, live: !!live });
   const chat = useChatSession({
     initial: thread.messages,
     live,
-    buildBody: (text) => ({ modelId, text, ...(scope ? { projectId: scope } : {}), ...(fresh.current ? { newConversation: true } : {}) }),
+    buildBody: (text) => history.withTarget({ modelId, text, ...(scope ? { projectId: scope } : {}) }),
     speaker: () => `Workspace · ${thread.models.find((m) => m.id === modelId)?.label.split(" · ")[0]}`,
     mockReply: workspaceReply,
-    onAccepted: () => {
-      fresh.current = false;
-    },
+    onAccepted: history.onAccepted,
+    onFinished: history.onFinished,
   });
   const { messages, last, streaming } = chat;
   const title = messages.find((m) => m.role === "user")?.text.slice(0, 80) ?? "New chat";
-
-  function newChat() {
-    fresh.current = true;
-    chat.reset();
-    chat.setDraft("");
-  }
 
   function fillExample(text: string) {
     chat.setDraft(text);
@@ -43,7 +39,14 @@ export function WorkspaceChat({ thread, live }: { thread: WorkspaceChatThread; l
   }
 
   return (
-    <div className="-mx-5 -my-8 flex min-h-screen min-w-0 flex-col md:-mx-10">
+    <div className="-mx-5 -my-8 flex min-h-screen min-w-0 flex-col md:-mx-10 md:flex-row">
+      <ChatHistory threads={threads} selectedId={open.selectedId} basePath="/chat" isNew={open.mode === "new"} />
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+      {open.notFound && (
+        <p role="status" className="m-0 border-b border-border bg-warn/3 px-5 py-2 text-[13px] text-text2 md:px-8">
+          That chat was not found.
+        </p>
+      )}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 md:px-8">
         <div className="min-w-0">
           <div className="text-[12.5px] text-muted">Workspace</div>
@@ -76,14 +79,6 @@ export function WorkspaceChat({ thread, live }: { thread: WorkspaceChatThread; l
               Open project chat
             </Link>
           )}
-          <button
-            type="button"
-            onClick={newChat}
-            disabled={messages.length === 0}
-            className="rounded-[7px] border border-border2 px-2.5 py-[7px] text-[13px] font-medium text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
-          >
-            New chat
-          </button>
         </div>
       </header>
 
@@ -125,6 +120,7 @@ export function WorkspaceChat({ thread, live }: { thread: WorkspaceChatThread; l
         toolsLine={thread.toolsLine}
         placeholder="Ask about your projects, runs and decisions"
       />
+      </div>
     </div>
   );
 }

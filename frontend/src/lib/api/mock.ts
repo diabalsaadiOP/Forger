@@ -1,8 +1,8 @@
+import { findMockThread, latestMockThread, listMockThreads, type MockThread } from "./mock-chat";
 import { mockDocsApi, removeMockDocs } from "./mock-docs";
 import { INTERVIEW_PERSONA } from "../persona-input";
 import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
-import { legacyReply } from "../chat-stream";
 import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
 // Sample data from docs/design/screens/projects-*.html. Times are relative to module load.
@@ -117,6 +117,32 @@ const allProjects = () => (empty() ? [] : [...projects().filter((p) => !removed.
 const findProject = (id: string) => allProjects().find((p) => p.id === id);
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "") || "project";
 
+const projectChat = (project: Project, thread?: MockThread): ChatThread => ({
+  project,
+  title: thread?.title ?? "New chat",
+  roles: roles.map((r) => ({ role: r.role, label: r.label.replace(/^\d · /, "") })),
+  models,
+  defaultRole: "architect",
+  defaultModelId: "claude-sonnet",
+  toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
+  messages: thread?.messages ?? [],
+});
+
+const workspaceChat = (thread?: MockThread): WorkspaceChatThread => {
+  const list = empty() ? [] : projects();
+  return {
+    title: thread?.title ?? "New chat",
+    models: [
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite · Google" },
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash (preview) · Google" },
+    ],
+    defaultModelId: "gemini-3.5-flash-lite",
+    messages: thread?.messages ?? [],
+    projects: list.map((p) => ({ id: p.id, name: p.name })),
+    toolsLine: `Searches the knowledge graph of ${list.length} ${list.length === 1 ? "project" : "projects"}. No web search.`,
+  };
+};
+
 export const mockApi: ForgerApi = {
   async getSession() {
     // shortcut: single hard-coded team and user, replace with the real session when auth lands (M1)
@@ -185,37 +211,25 @@ export const mockApi: ForgerApi = {
   ...mockPersonasApi,
   async getChat(projectId) {
     const project = findProject(projectId);
-    if (!project) return null;
-    const history = project.id === "client-portal";
-    return {
-      project,
-      title: history ? "How is session expiry handled?" : "New chat",
-      roles: roles.map((r) => ({ role: r.role, label: r.label.replace(/^\d · /, "") })),
-      models,
-      defaultRole: "architect",
-      defaultModelId: "claude-sonnet",
-      toolsLine: `${project.skillCount} skills · ${project.mcpCount} MCP servers available`,
-      messages: history
-        ? [
-            { id: "m1", role: "user", text: "How is session expiry handled today, and did any other project solve idle timeouts already?" },
-            { id: "m2", role: "assistant", speaker: "Architect · Claude Sonnet", ...legacyReply },
-          ]
-        : [],
-    } satisfies ChatThread;
+    return project ? projectChat(project, latestMockThread(project.id)) : null;
+  },
+  async getChatThreadById(projectId, conversationId) {
+    const project = findProject(projectId);
+    const thread = project && findMockThread(projectId, conversationId);
+    return project && thread ? projectChat(project, thread) : null;
+  },
+  async listProjectChatThreads(projectId) {
+    return findProject(projectId) ? listMockThreads(projectId) : [];
   },
   async getWorkspaceChat() {
-    const list = empty() ? [] : projects();
-    return {
-      title: "New chat",
-      models: [
-        { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite · Google" },
-        { id: "gemini-3-flash-preview", label: "Gemini 3 Flash (preview) · Google" },
-      ],
-      defaultModelId: "gemini-3.5-flash-lite",
-      messages: [],
-      projects: list.map((p) => ({ id: p.id, name: p.name })),
-      toolsLine: `Searches the knowledge graph of ${list.length} ${list.length === 1 ? "project" : "projects"}. No web search.`,
-    } satisfies WorkspaceChatThread;
+    return workspaceChat(latestMockThread(null));
+  },
+  async getWorkspaceChatThread(conversationId) {
+    const thread = findMockThread(null, conversationId);
+    return thread ? workspaceChat(thread) : null;
+  },
+  async listChatThreads() {
+    return listMockThreads(null);
   },
   async listSettings(projectId, tab) {
     return tab === "personas" ? personaRows(projectId) : structuredClone(settingsOf(projectId)[tab]);

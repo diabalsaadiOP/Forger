@@ -202,6 +202,9 @@ export type WorkspaceChatThread = {
   toolsLine: string;
 };
 
+/** One earlier conversation in a chat history list (newest first from the API). */
+export type ThreadSummary = { id: string; title: string; updatedAt: string; messageCount: number; projectId: string | null };
+
 export type SettingsTab = "skills" | "mcp" | "personas" | "roles" | "models";
 export type Scope = "team" | "project";
 
@@ -257,6 +260,12 @@ export interface ForgerApi {
   cancelRun(runId: string): Promise<RunDetail>;
   getChat(projectId: string): Promise<ChatThread | null>;
   getWorkspaceChat(): Promise<WorkspaceChatThread>;
+  /** Workspace conversations, newest first. */
+  listChatThreads(): Promise<ThreadSummary[]>;
+  /** One earlier workspace conversation; null when unknown. */
+  getWorkspaceChatThread(conversationId: string): Promise<WorkspaceChatThread | null>;
+  listProjectChatThreads(projectId: string): Promise<ThreadSummary[]>;
+  getChatThreadById(projectId: string, conversationId: string): Promise<ChatThread | null>;
   listSettings(projectId: string, tab: SettingsTab): Promise<SettingItem[]>;
   addSkill(projectId: string, input: AddSkillInput): Promise<SettingItem>;
   /** `description` of the returned row holds the summary. */

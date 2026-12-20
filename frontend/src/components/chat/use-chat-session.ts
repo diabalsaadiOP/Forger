@@ -21,10 +21,12 @@ type Options = {
   mockReply: { toolCalls: ToolCall[]; text: string; sources: ChatSource[] };
   /** Called once the server has started answering (the request was accepted). */
   onAccepted?: () => void;
+  /** Called once a reply has completed (the conversation is saved), with the exchange; the page refreshes its history from it. */
+  onFinished?: (turn: { question: string; answer: string }) => void;
 };
 
 /** The state and the streaming of a chat screen, shared by the project chat and the workspace chat. */
-export function useChatSession({ initial, live, projectId, buildBody, speaker, mockReply, onAccepted }: Options) {
+export function useChatSession({ initial, live, projectId, buildBody, speaker, mockReply, onAccepted, onFinished }: Options) {
   const [messages, setMessages] = useState<LiveMessage[]>(initial);
   const [sendError, setSendError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -62,6 +64,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
         setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, text: x.text + chunk } : x)));
       }
       setMessages((m) => m.map((x) => (x.id === reply.id ? { ...x, sources: mockReply.sources } : x)));
+      onFinished?.({ question: text, answer: mockReply.text });
     } finally {
       if (!stale()) setStreaming(false);
     }
@@ -80,6 +83,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
     controller.current = ctl;
     let finished = false;
     let accepted = false;
+    let answered: string | undefined;
     try {
       for await (const e of streamChat({ apiUrl, projectId, body: buildBody(text), signal: ctl.signal })) {
         if (stale()) return;
@@ -91,6 +95,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
         else if (e.type === "tool_call") patch((m) => ({ ...m, toolCalls: [...(m.toolCalls ?? []), e.call] }));
         else if (e.type === "done") {
           finished = true;
+          answered = e.message.text;
           patch((m) => ({ ...m, ...e.message, id: replyId, speaker: e.message.speaker ?? m.speaker, toolCalls: e.message.toolCalls ?? m.toolCalls }));
         } else {
           finished = true;
@@ -98,6 +103,7 @@ export function useChatSession({ initial, live, projectId, buildBody, speaker, m
         }
       }
       if (!finished) patch((m) => ({ ...m, failed: "The connection closed before the reply finished." }));
+      else if (answered !== undefined) onFinished?.({ question: text, answer: answered });
     } catch (e) {
       if (ctl.signal.aborted || stale()) return;
       if (e instanceof ChatRequestError) {
