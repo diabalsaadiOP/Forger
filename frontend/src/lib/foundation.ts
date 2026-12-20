@@ -4,14 +4,15 @@ import type { AuthGate, RunDetail } from "./api/types";
 export type FoundationView =
   | { kind: "answers" }
   | { kind: "review" }
+  | { kind: "empty" } // waiting at a gate with nothing to show (no questions, no draft)
   | { kind: "working" } // an agent of the workflow is writing
   | { kind: "none" }; // no foundation, or the workflow is past (plan gate and later)
 
 export function foundationView(run: Pick<RunDetail, "status" | "foundation">): FoundationView {
   const f = run.foundation;
   if (!f) return { kind: "none" };
-  if (run.status === "waiting" && f.gate === "answers")return { kind: "answers" };
-  if (run.status === "waiting" && f.gate === "review" && f.draft) return { kind: "review" };
+  if (run.status === "waiting" && f.gate === "answers") return f.questions?.length ? { kind: "answers" } : { kind: "empty" };
+  if (run.status === "waiting" && f.gate === "review") return f.draft ? { kind: "review" } : { kind: "empty" };
   if (run.status === "running" && f.step !== "done") return { kind: "working" };
   return { kind: "none" };
 }
@@ -37,7 +38,7 @@ export function foundationNote(f: RunDetail["foundation"]): string | null {
 /** Authenticity is scored 0 generic, 1 assumed, 2 evidenced; the page says the average is out of this. */
 export const SCORE_WORD = ["Generic", "Assumed", "Evidenced"] as const;
 export const scoreWord = (score: number) => SCORE_WORD[Math.max(0, Math.min(2, Math.round(score)))]!;
-export const AVERAGE_OF = 3; // shortcut: the contract says "x.xx of 3" while scores run 0..2; confirm the scale with the backend
+export const AVERAGE_OF = 2; // scores run 0..2; the server sends the rule texts, so this is the only place the scale is written
 
 export const formatAverage = (average: number) => `${average.toFixed(2)} of ${AVERAGE_OF}`;
 

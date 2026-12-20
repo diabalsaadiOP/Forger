@@ -1,17 +1,8 @@
-import { Badge } from "@/components/ui/badge";
 import { Table } from "@/components/ui/table";
 import type { SettingsTab } from "@/lib/api/types";
 import type { ResolvedItem } from "@/lib/settings";
+import { ScopeBadge } from "./scope-badge";
 import { SkillToggle } from "./skill-toggle";
-
-// The mockup shows project scope in the accent colors, which Badge has no tone for.
-function ScopeBadge({ scope }: { scope: "team" | "project" }) {
-  return scope === "team" ? (
-    <Badge tone="info">Team</Badge>
-  ) : (
-    <span className="rounded-full bg-accent/10 px-[9px] py-[3px] text-xs text-accenttext">Project</span>
-  );
-}
 
 type Props = { projectId: string; tab: SettingsTab; itemLabel: string; detailLabel: string; items: ResolvedItem[] };
 

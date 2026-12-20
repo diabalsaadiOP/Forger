@@ -34,8 +34,8 @@ export function authGate(): AuthGate {
     passed: false,
     average,
     rules: [
-      { n: 1, text: "The average score is at least 1.2", ok: average >= 1.2 },
-      { n: 2, text: "No more than three dimensions score 0", ok: true },
+      { n: 1, text: "No more than three dimensions score 0", ok: true },
+      { n: 2, text: "The average of all 16 is at least 1.5 of 2", ok: average >= 1.5 },
       { n: 3, text: "Every dimension has a one-line summary", ok: true },
       { n: 4, text: "The weakest dimensions are listed for follow-up", ok: true },
     ],

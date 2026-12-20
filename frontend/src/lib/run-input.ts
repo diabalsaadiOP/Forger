@@ -6,7 +6,7 @@ export const MAX_REQUEST = 4000;
 export const MAX_NOTE = 1000;
 
 export type StartRunParse =
-  | { ok: true; request: string; personaId: string; models: Record<RunRole, string> }
+  | { ok: true; request: string; personaId?: string; models: Record<RunRole, string> }
   | { ok: false; error: string; request: string };
 
 export function parseStartRun(form: FormData): StartRunParse {
@@ -16,8 +16,8 @@ export function parseStartRun(form: FormData): StartRunParse {
 
   const personaId = String(form.get("persona") ?? "");
   const models = Object.fromEntries(ROLES.map((r) => [r, String(form.get(`model-${r}`) ?? "")])) as Record<RunRole, string>;
-  if (!personaId || ROLES.some((r) => !models[r])) return { ok: false, error: "Pick a persona and a model for every role.", request };
-  return { ok: true, request, personaId, models };
+  if (ROLES.some((r) => !models[r])) return { ok: false, error: "Pick a model for every role.", request };
+  return { ok: true, request, ...(personaId ? { personaId } : {}), models };
 }
 
 export type DecisionParse = { ok: true; intent: "approve" | "reject"; note: string } | { ok: false; error: string; note: string };

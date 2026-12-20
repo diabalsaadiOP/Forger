@@ -25,10 +25,14 @@ describe("parseStartRun", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.request).toHaveLength(MAX_REQUEST + 1);
   });
-  it.each([["persona", { ...good, persona: "" }], ["a role model", { ...good, "model-qa": "" }]])("rejects a missing %s", (_n, fields) => {
-    const r = parseStartRun(form(fields));
+  it("rejects a missing role model", () => {
+    const r = parseStartRun(form({ ...good, "model-qa": "" }));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/persona and a model/);
+    if (!r.ok) expect(r.error).toMatch(/model for every role/);
+  });
+  it("starts without a persona when none is chosen", () => {
+    const r = parseStartRun(form({ ...good, persona: "" }));
+    expect(r).toEqual({ ok: true, request: "Add dark mode", models: { architect: "a", dev: "b", qa: "c", review: "d" } });
   });
 });
 

@@ -11,7 +11,7 @@ import { startRunAction, type FormState } from "./actions";
 const select = "w-full rounded-[7px] border border-border2 bg-field px-2 py-[7px] text-text";
 const row = "grid grid-cols-[150px_1fr_1fr] items-center gap-3 px-4";
 
-export function RunForm({ projectId, personas, roles }: { projectId: string; personas: Persona[]; roles: RoleSetup[] }) {
+export function RunForm({ projectId, personas, roles, defaultPersonaId }: { projectId: string; personas: Persona[]; roles: RoleSetup[]; defaultPersonaId: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(startRunAction.bind(null, projectId), {});
   const request = useRef<HTMLTextAreaElement>(null);
 
@@ -50,19 +50,27 @@ export function RunForm({ projectId, personas, roles }: { projectId: string; per
       <fieldset className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0">
         <legend className="mb-2.5 font-semibold">Persona</legend>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))] gap-2.5">
-          {personas.map((p, i) => (
+          {personas.map((p) => (
             <label
               key={p.id}
               className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent"
             >
-              <input type="radio" name="persona" value={p.id} defaultChecked={i === 0} className="mt-0.5 accent-accent" />
+              <input type="radio" name="persona" value={p.id} defaultChecked={p.id === defaultPersonaId} className="mt-0.5 accent-accent" />
               <span>
                 <span className="block font-semibold">{p.name}</span>
                 <span className="mt-[3px] block text-[12.5px] text-muted">{p.summary}</span>
               </span>
             </label>
           ))}
+          <label className="flex cursor-pointer gap-2.5 rounded-[10px] border border-border2 bg-panel p-3.5 has-checked:border-accent has-checked:bg-accent/8 has-focus-visible:outline-2 has-focus-visible:outline-accent">
+            <input type="radio" name="persona" value="" defaultChecked={!personas.some((p) => p.id === defaultPersonaId)} className="mt-0.5 accent-accent" />
+            <span>
+              <span className="block font-semibold">No persona</span>
+              <span className="mt-[3px] block text-[12.5px] text-muted">Agents use only the platform rules and the project&apos;s documents.</span>
+            </span>
+          </label>
         </div>
+        {!defaultPersonaId && <p className="m-0 text-[12.5px] text-muted">This project has no persona yet. Its first run creates one from the Authenticity document.</p>}
       </fieldset>
 
       <fieldset className="m-0 min-w-0 border-0 p-0">

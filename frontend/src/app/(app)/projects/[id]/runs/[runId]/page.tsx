@@ -9,6 +9,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { StageList } from "@/components/ui/stage-list";
 import { api } from "@/lib/api";
 import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
+import { personaLabel } from "@/lib/persona-input";
 import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
 import { foundationNote, foundationView, foundationWorking } from "@/lib/foundation";
 import { statusPresentation } from "@/lib/run-poll";
@@ -49,13 +50,13 @@ function Header({ run, projectId }: { run: RunDetail; projectId: string }) {
           </span>
           {run.result ? (
             <>
-              <span>Persona · {run.personaName}</span>
+              <span>Persona · {personaLabel({ name: run.personaName })}</span>
               <span>{runStats(run.result.minutes, run.stages.length, run.result.sendBacks)}</span>
             </>
           ) : (
             <>
               <span className="font-mono">{run.branch}</span>
-              <span>Persona · {run.personaName}</span>
+              <span>Persona · {personaLabel({ name: run.personaName })}</span>
               <span>
                 Started {timeAgo(run.startedAt)} by {run.startedBy}
               </span>
@@ -377,6 +378,10 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
             <AnswersPanel foundation={run.foundation} projectId={id} runId={run.id} />
           ) : view.kind === "review" && run.foundation?.draft ? (
             <ReviewPanel draft={run.foundation.draft} projectId={id} runId={run.id} />
+          ) : view.kind === "empty" ? (
+            <p role="status" className="m-0 min-w-0 flex-[999_1_460px] rounded-lg border border-border bg-panel px-5 py-4 text-[13px] text-text3">
+              This step has nothing to show yet; refresh.
+            </p>
           ) : view.kind === "working" ? (
             <WorkingPanel run={run} />
           ) : run.plan ? (

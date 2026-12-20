@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { confirmationMatches } from "@/lib/project-input";
 import { api } from "@/lib/api";
 import type { Scope } from "@/lib/api/types";
+import { parsePersona, type PersonaErrors } from "@/lib/persona-input";
 import { parseRepoToken } from "@/lib/repo-token";
 import { parseGitUrl } from "@/lib/settings";
 
@@ -29,6 +30,50 @@ export async function addSkillAction(projectId: string, _prev: AddSkillState, fo
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not add the skill.", url: raw };
   }
+}
+
+export type PersonaState = { error?: string; errors?: PersonaErrors; values?: { name: string; summary: string }; done?: string };
+
+const personaValues = (formData: FormData) => ({ name: String(formData.get("name") ?? ""), summary: String(formData.get("summary") ?? "") });
+
+export async function addPersonaAction(projectId: string, _prev: PersonaState, formData: FormData): Promise<PersonaState> {
+  const values = personaValues(formData);
+  const parsed = parsePersona(values);
+  if (!parsed.ok) return { errors: parsed.errors, values };
+  const scope = String(formData.get("scope") ?? "");
+  if (scope !== "project" && scope !== "team") return { error: "Pick a scope.", values };
+  // shortcut: team scope is open to any member here, the backend must restrict it to Owners (mvp-plan, Workspaces and scopes)
+  try {
+    await api.addPersona(projectId, { ...parsed.value, scope });
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not add the persona.", values };
+  }
+  revalidatePath(`/projects/${projectId}/settings`);
+  return { done: parsed.value.name };
+}
+
+export async function updatePersonaAction(projectId: string, personaId: string, _prev: PersonaState, formData: FormData): Promise<PersonaState> {
+  const values = personaValues(formData);
+  const parsed = parsePersona(values);
+  if (!parsed.ok) return { errors: parsed.errors, values };
+  try {
+    await api.updatePersona(projectId, personaId, parsed.value);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not save the persona.", values };
+  }
+  revalidatePath(`/projects/${projectId}/settings`);
+  return { done: parsed.value.name };
+}
+
+/** Returns the error instead of throwing: a thrown error in a client transition would replace the whole page. */
+export async function removePersonaAction(projectId: string, personaId: string): Promise<{ error?: string }> {
+  try {
+    await api.removePersona(projectId, personaId);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not remove the persona." };
+  }
+  revalidatePath("/", "layout"); // a project's persona label can change
+  return {};
 }
 
 export type RepoTokenState = { error?: string };

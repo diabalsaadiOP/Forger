@@ -1,3 +1,4 @@
+import { personaFromAuthenticity } from "./mock-personas";
 import { hasFoundation, saveFoundationDoc } from "./mock-docs";
 import { draftFor, KIND_LABEL, QUESTIONS } from "./mock-foundation";
 import type { FoundationKind, FoundationState, ForgerApi, RunDetail, RunPlan, RunResult, RunStage } from "./types";
@@ -239,6 +240,7 @@ export const mockRunApi: RunApi = {
     if (f?.gate === "review" && f.draft) {
       const { kind, title, content } = f.draft;
       saveFoundationDoc(run.projectId, kind, title, content);
+      if (kind === "authenticity") personaFromAuthenticity(run.projectId, run.projectName);
       f.approved.push(kind);
       f.feedback = undefined;
       const next = f.kinds[f.kinds.indexOf(kind) + 1];
