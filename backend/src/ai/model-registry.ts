@@ -51,7 +51,7 @@ export class ModelRegistry {
     if (provider === 'cloudflare') {
       const account = this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true });
       if (!account) throw new ServiceUnavailableException('The cloudflare models are not configured: set CLOUDFLARE_ACCOUNT_ID in backend/.env.');
-      return (this.cloudflare ??= createOpenAICompatible({ name: 'cloudflare', apiKey, baseURL: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1` }))(optionId);
+      return (this.cloudflare ??= createOpenAICompatible({ name: 'cloudflare', apiKey, supportsStructuredOutputs: true, baseURL: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1` }))(optionId);
     }
     if (provider === 'groq') return (this.groq ??= createGroq({ apiKey }))(optionId);
     return (this.google ??= createGoogleGenerativeAI({ apiKey }))(optionId);

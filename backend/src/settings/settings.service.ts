@@ -59,7 +59,7 @@ export class SettingsService implements SettingsReader, PersonaWriter, OnApplica
   async registerProviders(teamId: string): Promise<number> {
     const providers = [
       { provider: 'groq', name: 'Groq', detail: 'GPT-OSS, Qwen' },
-      { provider: 'cloudflare', name: 'Cloudflare Workers AI', detail: 'Llama, Mistral Small, Qwen Coder, GPT-OSS' },
+      { provider: 'cloudflare', name: 'Cloudflare Workers AI', detail: 'Llama, Mistral Small, Qwen Coder' },
     ] as const;
     let added = 0;
     for (const p of providers) {

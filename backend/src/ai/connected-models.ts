@@ -10,12 +10,11 @@ export const CONNECTED_MODELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B · Groq',
   'openai/gpt-oss-20b': 'GPT-OSS 20B · Groq',
   'qwen/qwen3.8-27b': 'Qwen 3.8 27B · Groq',
-  // Cloudflare Workers AI (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID): the free-tier text models that answered a real call.
+  // Cloudflare Workers AI (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID): the free-tier text models that returned a valid structured (JSON schema) answer on a real call.
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast': 'Llama 3.3 70B · Cloudflare',
   '@cf/meta/llama-4-scout-17b-16e-instruct': 'Llama 4 Scout 17B · Cloudflare',
   '@cf/mistralai/mistral-small-3.1-24b-instruct': 'Mistral Small 3.1 24B · Cloudflare',
   '@cf/qwen/qwen2.5-coder-32b-instruct': 'Qwen 2.5 Coder 32B · Cloudflare',
-  '@cf/openai/gpt-oss-120b': 'GPT-OSS 120B · Cloudflare',
 } as const;
 
 export type ConnectedModelId = keyof typeof CONNECTED_MODELS;
