@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { answersSchema, approveSchema, idSchema, recentSchema, rejectSchema, startRunSchema, type Answers, type StartRun } from './runs.schemas.js';
+import { answersSchema, approveSchema, idSchema, recentSchema, rejectSchema, stageModelSchema, stageSchema, startRunSchema, type Answers, type StartRun } from './runs.schemas.js';
+import type { ModelStage } from './runs.types.js';
 import { RunsService } from './runs.service.js';
 
 // Matches the paths and types in frontend/src/lib/api/http.ts and types.ts.
@@ -66,6 +67,16 @@ export class RunsController {
   @HttpCode(200)
   resume(@Param('id', { schema: idSchema }) id: string) {
     return this.runs.resume(id);
+  }
+
+  /** Chooses the model of one stage; it applies the next time that stage runs. */
+  @Put('runs/:id/stage-models/:stage')
+  setStageModel(
+    @Param('id', { schema: idSchema }) id: string,
+    @Param('stage', { schema: stageSchema }) stage: ModelStage,
+    @Body({ schema: stageModelSchema }) body: { model: string },
+  ) {
+    return this.runs.setStageModel(id, stage, body.model);
   }
 
   @Post('runs/:id/cancel')

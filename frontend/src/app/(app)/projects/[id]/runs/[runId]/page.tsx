@@ -4,11 +4,13 @@ import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
+import { DesignScreens } from "@/components/ui/design-screens";
+import { Markdown } from "@/components/ui/markdown";
 import { RichText } from "@/components/ui/rich-text";
 import { SectionLabel } from "@/components/ui/section-label";
 import { StageList } from "@/components/ui/stage-list";
 import { api } from "@/lib/api";
-import type { RunDetail, RunPlan, RunResult } from "@/lib/api/types";
+import type { RunDetail, RunPlan, RunResult, RunStage } from "@/lib/api/types";
 import { personaLabel } from "@/lib/persona-input";
 import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
 import { foundationNote, foundationView, foundationWorking } from "@/lib/foundation";
@@ -17,6 +19,8 @@ import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, working
 import { ApprovalFooter, CancelRunButton, CopyBranchButton, CopyCommandButton, ResumeRunButton } from "./run-actions";
 import { AnswersPanel, ReviewPanel } from "./foundation-panels";
 import { RunProgress } from "./run-progress";
+import { StageModelPicker } from "./stage-model-picker";
+import { canChangeModel, neighbours, pickStage, stageDoc, stageKey } from "@/lib/stage-nav";
 import { UsageByAgent } from "@/components/ui/usage-table";
 
 const PROPOSAL_NOTE = "Proposal only: no branch was pushed. The sandbox that applies changes comes with milestone 5.";
@@ -356,10 +360,52 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
   );
 }
 
-async function Run({ params }: { params: Promise<{ id: string; runId: string }> }) {
+/**
+ * One stage on its own: go to the stage before or after it, give it another model, and read what it produced.
+ * A stage that is finished shows its approved document; the stage the run is at keeps its normal view below this panel.
+ */
+async function StagePanel({ run, projectId, stage, options }: { run: RunDetail; projectId: string; stage: RunStage; options: { id: string; label: string }[] }) {
+  const { prev, next } = neighbours(run.stages, stage.label);
+  const key = stageKey(stage.label);
+  const kind = stageDoc(key);
+  const doc = stage.state === "done" && kind ? await api.listDocuments(projectId).then((l) => l.find((d) => d.kind === kind)).then((d) => (d ? api.getDocument(projectId, d.id) : null)).catch(() => null) : null;
+  const href = (label: string) => `/projects/${projectId}/runs/${run.id}?stage=${encodeURIComponent(label)}`;
+  const link = "text-[13px] text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent";
+  return (
+    <section aria-label={`${stage.label} stage`} className="flex min-w-0 flex-[999_1_460px] flex-col gap-4 rounded-lg border border-border bg-panel p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <h2 className="m-0 text-[15px] font-semibold">
+          {stage.label} <span className="font-normal text-muted">· {stage.state === "done" ? "done" : stage.state === "pending" ? "not started" : stage.state === "gate" ? "waiting for approval" : "in progress"}</span>
+        </h2>
+        <nav aria-label="Stage navigation" className="flex gap-4">
+          {prev ? <Link href={href(prev.label)} className={link}>← {prev.label}</Link> : <span className="text-[13px] text-faint">← Back</span>}
+          {next ? <Link href={href(next.label)} className={link}>{next.label} →</Link> : <span className="text-[13px] text-faint">Next →</span>}
+        </nav>
+      </div>
+      {key && run.stageModels?.[key] && <StageModelPicker projectId={projectId} runId={run.id} stage={key} current={run.stageModels[key]} options={options} disabled={!canChangeModel(run.status)} />}
+      {stage.state === "done" && kind && !doc && <p className="m-0 text-[13px] text-text3">The approved document is in Foundation.</p>}
+      {doc?.screens && doc.screens.length > 0 && <DesignScreens screens={doc.screens} />}
+      {doc?.content && (
+        <details open className="rounded-md border border-border bg-bg2 px-4 py-3">
+          <summary className="cursor-pointer text-[13px] font-semibold">{doc.title} · version {doc.version}</summary>
+          <div className="mt-3 leading-[1.6] text-text2">
+            <Markdown text={doc.content} headingStart={4} />
+          </div>
+        </details>
+      )}
+      {stage.state === "pending" && <p className="m-0 text-[13px] text-text3">This stage has not started. Pick its model now and it is used when it starts.</p>}
+      <Link href={`/projects/${projectId}/runs/${run.id}`} className={link}>
+        Back to where the run is now
+      </Link>
+    </section>
+  );
+}
+
+async function Run({ params, searchParams }: { params: Promise<{ id: string; runId: string }>; searchParams: Promise<{ stage?: string }> }) {
   await connection(); // run data and "started ... ago" depend on the clock
   const { id, runId } = await params;
-  const [run, usage] = await Promise.all([api.getRun(runId), api.getRunUsage(runId).catch(() => null)]);
+  const { stage: wantedStage } = await searchParams;
+  const [run, usage, setup] = await Promise.all([api.getRun(runId), api.getRunUsage(runId).catch(() => null), api.getRunSetup(id).catch(() => null)]);
   if (!run || run.projectId !== id) notFound(); // a run only opens under its own project
 
   // A sandbox run keeps its plan while Dev, QA and Review work: show the phase next to it.
@@ -367,7 +413,41 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
   // The notice already sits inside the working panel or the not-pushed note in these cases.
   const noticeShownBelow = (run.status === "running" && (!run.plan || sandboxWorking)) || (!!run.result && ["not-pushed", "local"].includes(runOutcome(run, run.result).kind));
   const view = foundationView(run);
+  const picked = pickStage(run.stages, wantedStage);
+  const atPicked = !picked || picked.state === "current" || picked.state === "gate"; // the stage the run is at keeps its normal view
+  const options = setup?.roles[0]?.models ?? [];
+  const stageHref = (label: string) => `/projects/${id}/runs/${run.id}?stage=${encodeURIComponent(label)}`;
   const note = foundationNote(run.foundation);
+  // what the run is doing at the stage it is at (the plan, the questions, the document to approve, or the progress)
+  const body = (
+    <>
+        {view.kind === "answers" && run.foundation ? (
+            <AnswersPanel foundation={run.foundation} projectId={id} runId={run.id} />
+          ) : view.kind === "review" && run.foundation?.draft ? (
+            <ReviewPanel draft={run.foundation.draft} projectId={id} runId={run.id} />
+          ) : view.kind === "empty" ? (
+            <p role="status" className="m-0 min-w-0 flex-[999_1_460px] rounded-lg border border-border bg-panel px-5 py-4 text-[13px] text-text3">
+              This step has nothing to show yet; refresh.
+            </p>
+          ) : view.kind === "working" ? (
+            <WorkingPanel run={run} />
+          ) : run.plan ? (
+            <>
+              {sandboxWorking ? (
+                <div className="grid min-w-0 flex-[999_1_460px] content-start gap-5">
+                  <WorkingPanel run={run} />
+                  <PlanPanel plan={run.plan} run={run} projectId={id} />
+                </div>
+              ) : (
+                <PlanPanel plan={run.plan} run={run} projectId={id} />
+              )}
+              <ContextAside plan={run.plan} />
+            </>
+          ) : (
+            (run.status === "waiting" ? <NoPlanGate run={run} projectId={id} /> : run.status === "running" && <WorkingPanel run={run} />)
+          )}
+    </>
+  );
   return (
     <div className="flex flex-col gap-5">
       <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
@@ -396,39 +476,22 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
       )}
       {run.result ? (
         <>
-          <StageList stages={run.stages} orientation="horizontal" />
+          <StageList stages={run.stages} orientation="horizontal" hrefFor={stageHref} selected={picked?.label} />
+          {picked && <StagePanel run={run} projectId={id} stage={picked} options={options} />}
           <Result run={run} result={run.result} projectId={id} />
         </>
       ) : (
         <div className="flex flex-wrap items-start gap-5">
           <div className="flex-[1_1_220px] md:max-w-[240px]">
-            <StageList stages={run.stages} />
+            <StageList stages={run.stages} hrefFor={stageHref} selected={picked?.label} />
           </div>
-          {view.kind === "answers" && run.foundation ? (
-            <AnswersPanel foundation={run.foundation} projectId={id} runId={run.id} />
-          ) : view.kind === "review" && run.foundation?.draft ? (
-            <ReviewPanel draft={run.foundation.draft} projectId={id} runId={run.id} />
-          ) : view.kind === "empty" ? (
-            <p role="status" className="m-0 min-w-0 flex-[999_1_460px] rounded-lg border border-border bg-panel px-5 py-4 text-[13px] text-text3">
-              This step has nothing to show yet; refresh.
-            </p>
-          ) : view.kind === "working" ? (
-            <WorkingPanel run={run} />
-          ) : run.plan ? (
-            <>
-              {sandboxWorking ? (
-                <div className="grid min-w-0 flex-[999_1_460px] content-start gap-5">
-                  <WorkingPanel run={run} />
-                  <PlanPanel plan={run.plan} run={run} projectId={id} />
-                </div>
-              ) : (
-                <PlanPanel plan={run.plan} run={run} projectId={id} />
-              )}
-              <ContextAside plan={run.plan} />
-            </>
-          ) : (
-            (run.status === "waiting" ? <NoPlanGate run={run} projectId={id} /> : run.status === "running" && <WorkingPanel run={run} />)
+          {picked && (
+            <div className="grid min-w-0 flex-[999_1_460px] content-start gap-5">
+              <StagePanel run={run} projectId={id} stage={picked} options={options} />
+              {atPicked && body}
+            </div>
           )}
+          {!picked && body}
         </div>
       )}
     </div>
@@ -436,10 +499,10 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
 }
 
 // Stage progress comes from <RunProgress> polling (its shortcut note says when to move to SSE).
-export default function RunPage({ params }: PageProps<"/projects/[id]/runs/[runId]">) {
+export default function RunPage({ params, searchParams }: PageProps<"/projects/[id]/runs/[runId]">) {
   return (
     <Suspense fallback={<div aria-hidden className="h-96 animate-pulse rounded-lg border border-border bg-panel" />}>
-      <Run params={params} />
+      <Run params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

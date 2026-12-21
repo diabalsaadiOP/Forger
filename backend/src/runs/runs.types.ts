@@ -53,6 +53,8 @@ export type RunSummary = {
 };
 
 export type RunDetail = {
+  /** The model each stage uses now (see RunArtifacts.stageModels). */
+  stageModels?: Record<string, string>;
   id: string;
   projectId: string;
   projectName: string;
@@ -133,7 +135,13 @@ export type FoundationState = {
 };
 
 /** Stage outputs kept on the run (model output, bounded by the pipeline schemas). Seeded runs have none. */
+/** The stages that have their own model choice. */
+export const MODEL_STAGES = ['interview', 'research', 'business', 'authenticity', 'design', 'architect', 'dev', 'qa', 'review'] as const;
+export type ModelStage = (typeof MODEL_STAGES)[number];
+
 export type RunArtifacts = {
+  /** Per stage model choices made on the run page; a stage without one uses the run's model for its role. */
+  stageModels?: Partial<Record<ModelStage, string>>;
   personaId?: string;
   /** The run was started with the interview-based persona choice: it interviews the founder and rewrites the Authenticity document and persona, whatever triage says. */
   interviewPersona?: boolean;

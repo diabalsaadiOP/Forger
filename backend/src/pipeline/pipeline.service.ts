@@ -8,7 +8,7 @@ import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_
 import type { Database } from '../database/database.js';
 import { projects as projectsTable } from '../projects/projects.schema.js';
 import { runs } from '../runs/runs.schema.js';
-import type { FoundationState, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
+import type { FoundationState, ModelStage, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
 import { CONFIDENT, runResearch, runBusiness, runDesign, runInterview, runAuthenticity, runMockups, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
 import { INTERVIEW_LABEL, KIND_LABEL, MAX_FOLLOW_UPS, MAX_INTERVIEW_ROUNDS, chooseKinds, foundationStages, foundationText, markStage, nextStep, stageText } from './foundation-flow.js';
 import { type DesignTokens } from './design-kit.js';
@@ -257,7 +257,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     const projectPersonaId = art?.personaId ? undefined : (await this.projects.findById(row.teamId, row.projectId))?.personaId;
     const persona = personas.find((p) => p.id === art?.personaId) ?? personas.find((p) => p.name === row.personaName) ?? personas.find((p) => p.id === projectPersonaId);
     const setup: RoleSetup | undefined = setups.find((s) => s.role === role);
-    const modelId = row.models?.[role] ?? setup?.defaultModelId ?? DEFAULT_MODEL_ID;
+    const modelId = row.artifacts?.stageModels?.[role] ?? row.models?.[role] ?? setup?.defaultModelId ?? DEFAULT_MODEL_ID;
     const ctx: AgentCtx = {
       model: this.models.languageModel(modelId),
       signal,
@@ -286,11 +286,14 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     let row = start;
     const art0 = row.artifacts;
     if (!art0 || (!art0.foundation && art0.plan)) return row; // a seeded run, or one from before this workflow existed
-    const modelId = row.models?.architect ?? DEFAULT_MODEL_ID;
-    const ctx: AgentCtx = {
-      model: this.models.languageModel(modelId),
-      signal,
-      onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: 'foundation', model: modelId, ...u }),
+    // each document stage uses the model chosen for it on the run page, else the run's Architect model (read again at every stage: the choice can change at a gate)
+    const ctxFor = (stage: ModelStage | 'triage'): AgentCtx => {
+      const modelId = row.artifacts?.stageModels?.[stage === 'triage' ? 'business' : stage] ?? row.models?.architect ?? DEFAULT_MODEL_ID;
+      return {
+        model: this.models.languageModel(modelId),
+        signal,
+        onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: 'foundation', model: modelId, ...u }),
+      };
     };
     const projectName = await this.projectName(row);
     let label: string = KIND_LABEL.business;
@@ -317,7 +320,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           label = 'Triage';
           try {
             const heads = all.filter((d) => d.kind !== 'upload').map((d) => ({ kind: d.kind as FoundationKind, head: d.content.slice(0, 1500) }));
-            triage = await this.withRetry(row, signal, () => runTriage(ctx, { projectName, request: row.request, docs: heads }));
+            triage = await this.withRetry(row, signal, () => runTriage(ctxFor('triage'), { projectName, request: row.request, docs: heads }));
           } catch (error) {
             if (signal.aborted) throw error;
             this.logger.warn(`Foundation triage failed for ${row.id}, no foundation changes: ${error instanceof Error ? error.message : String(error)}`); // a failed triage never blocks a run
@@ -362,7 +365,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
           if (step === 'interview') {
             // each round the agent reads all the answers so far and reports how well it understands; it stops at CONFIDENT or when the founder chooses to continue
-            const round = await this.withRetry(row, signal, () => runInterview(ctx, input));
+            const round = await this.withRetry(row, signal, () => runInterview(ctxFor('interview'), input));
             const rounds = state.rounds + 1;
             if (round.confidence >= CONFIDENT || !round.questions.length || rounds >= MAX_INTERVIEW_ROUNDS) {
               const after = nextStep(state.kinds, state.approved);
@@ -383,17 +386,17 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
               await save({ ...state, approved, step: after }, { stage: after === 'done' ? 'Architect' : stageText(after), stages: markStage(markStage(row.stages, KIND_LABEL.research, { state: 'done', meta: 'skipped: no web search' }), after === 'done' ? 'Architect' : KIND_LABEL[after], { state: 'current', meta: 'running' }) });
               continue;
             }
-            const found = await this.withRetry(row, signal, () => runResearch(ctx, input, this.search));
+            const found = await this.withRetry(row, signal, () => runResearch(ctxFor('research'), input, this.search));
             draft = { title: found.title, content: found.content };
-          } else if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
+          } else if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctxFor('business'), input));
           else if (step === 'design') {
             // the design skills the team enabled (Skills tab) guide the document and the screens: bounded guidance, best effort
             const [forDoc, forScreens] = await Promise.all([this.skills?.designGuidance(row.teamId, row.projectId, false), this.skills?.designGuidance(row.teamId, row.projectId, true)]);
-            const doc = await this.withRetry(row, signal, () => runDesign(ctx, { ...input, ...(forDoc?.text ? { skills: forDoc.text } : {}) }, this.search.available() ? this.search : undefined));
+            const doc = await this.withRetry(row, signal, () => runDesign(ctxFor('design'), { ...input, ...(forDoc?.text ? { skills: forDoc.text } : {}) }, this.search.available() ? this.search : undefined));
             draft = { title: doc.title, content: doc.content, ...(forDoc?.names.length ? { skills: forDoc.names } : {}) };
             // the document is drawn as screens the founder can look at; a drawing that fails never blocks the review, sending the draft back tries again
             try {
-              const screens = await this.drawScreens(row, signal, ctx, { ...input, designDoc: doc.content, ...(forScreens?.text ? { skills: forScreens.text } : {}) }, doc.tokens);
+              const screens = await this.drawScreens(row, signal, ctxFor('design'), { ...input, designDoc: doc.content, ...(forScreens?.text ? { skills: forScreens.text } : {}) }, doc.tokens);
               if (screens.length) draft.screens = screens;
               else draft.screensFailed = true;
             } catch (error) {
@@ -403,7 +406,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             }
           }
           else {
-            const auth = await this.withRetry(row, signal, () => runAuthenticity(ctx, input));
+            const auth = await this.withRetry(row, signal, () => runAuthenticity(ctxFor('authenticity'), input));
             // the pass rules are computed in code; a draft that does not pass gets one round of follow-up questions about its weakest dimensions
             if (!auth.gate.passed && (state.followUps ?? 0) < MAX_FOLLOW_UPS && !state.feedback && auth.followUps.length) {
               await park({ ...state, followUps: (state.followUps ?? 0) + 1, questions: auth.followUps }, 'answers');

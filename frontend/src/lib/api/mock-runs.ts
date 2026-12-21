@@ -3,7 +3,7 @@ import { hasFoundation, saveFoundationDoc } from "./mock-docs";
 import { draftFor, INTERVIEW_CONFIDENCE, INTERVIEW_UNDERSTOOD, KIND_LABEL, QUESTIONS, QUESTIONS_ROUND_2 } from "./mock-foundation";
 import type { FoundationKind, FoundationState, ForgerApi, RunDetail, RunPlan, RunResult, RunStage } from "./types";
 
-type RunApi = Pick<ForgerApi, "getRun" | "approveRun" | "rejectRun" | "cancelRun" | "answerRun" | "resumeRun">;
+type RunApi = Pick<ForgerApi, "getRun" | "approveRun" | "rejectRun" | "cancelRun" | "answerRun" | "resumeRun" | "setRunStageModel">;
 
 const MIN = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -352,6 +352,11 @@ export const mockRunApi: RunApi = {
       return s.state === "gate" ? pending(s.label) : s;
     });
     run.notice = `Sent back to Architect: ${reason}`;
+    return structuredClone(run);
+  },
+  async setRunStageModel(runId, stage, model) {
+    const run = need(runId, ["running", "waiting", "failed", "cancelled"]);
+    run.stageModels = { ...run.stageModels, [stage]: model };
     return structuredClone(run);
   },
   async resumeRun(runId) {

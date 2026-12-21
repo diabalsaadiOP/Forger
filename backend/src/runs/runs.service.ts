@@ -14,7 +14,7 @@ import { answerFoundation, approveFoundation, foundationGate, rejectFoundation }
 import { approve, cancel, reject, resume, startStages, type ResumePhase, type RunTransition } from './run-state.js';
 import { runCounters, runs } from './runs.schema.js';
 import type { StartRun } from './runs.schemas.js';
-import type { RunDetail, RunSummary } from './runs.types.js';
+import { MODEL_STAGES, type ModelStage, type RunDetail, type RunRole, type RunSummary } from './runs.types.js';
 
 const GRAPH_TIMEOUT_MS = 3_000;
 const RECENT_LIMIT = 20;
@@ -233,6 +233,18 @@ export class RunsService {
     }
   }
 
+  /**
+   * Chooses the model of one stage of this run. It applies the next time that stage runs (a stage that is working keeps its model until it
+   * finishes); a finished run cannot be changed. 400 for a model that is not connected, 409 for a finished run.
+   */
+  async setStageModel(id: string, stage: ModelStage, modelId: string) {
+    this.models.assertConnected(modelId);
+    return this.transition(id, (r) => {
+      if (r.status === 'done') throw new ConflictException('This run is finished: its stages cannot use another model.');
+      return { artifacts: { ...r.artifacts, stageModels: { ...r.artifacts?.stageModels, [stage]: modelId } } } as RunTransition;
+    });
+  }
+
   async cancel(id: string) {
     const detail = await this.transition(id, cancel);
     this.pipeline.abort(this.teamId, id); // stops the in-flight model call; the worker's compare-and-set cannot overwrite `cancelled`
@@ -306,6 +318,8 @@ export class RunsService {
       branchPushed: r.artifacts?.branchPushed === true, // set by the pipeline only after a real push
     };
     if (r.artifacts?.mode) detail.mode = r.artifacts.mode;
+    // the model each stage uses now: its own choice, else the run's model for the role (the document stages share the Architect's)
+    detail.stageModels = Object.fromEntries(MODEL_STAGES.map((st) => [st, r.artifacts?.stageModels?.[st] ?? r.models?.[st in (r.models ?? {}) ? (st as RunRole) : 'architect'] ?? DEFAULT_MODEL_ID]));
     if (r.notice) detail.notice = r.notice;
     if (r.artifacts?.foundation) detail.foundation = r.artifacts.foundation;
     if (r.plan) detail.plan = r.plan;

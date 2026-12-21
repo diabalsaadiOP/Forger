@@ -691,6 +691,25 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
     });
 
+    it('each stage can use its own model, chosen on the run while it waits: the next time that stage runs it asks for that model', async () => {
+      modelsAsked.length = 0;
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      const id = await startOn('forger');
+      await atGate(id, 'review'); // Business is waiting for approval
+      const put = (stage: string, model: string) => http().put(`/api/runs/${id}/stage-models/${stage}`).send({ model });
+      await put('gpt-nope', 'mistral-small-latest').expect(400); // not a stage
+      await put('design', 'gpt').expect(400); // not a connected model
+      const changed = await put('design', 'mistral-small-latest').expect(200);
+      expect(changed.body.stageModels).toMatchObject({ design: 'mistral-small-latest', business: 'gemini-3.5-flash-lite' });
+      expect(modelsAsked).not.toContain('mistral-small-latest'); // nothing asked for it yet
+      await act(id, 'approve').expect(200);
+      await atGate(id, 'review');
+      await act(id, 'approve').expect(200);
+      await atGate(id, 'review'); // Design
+      expect(modelsAsked).toContain('mistral-small-latest');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
     it('the Design agents are guided by the bundled design skills the team enabled, and switching one off in the Skills tab stops it', async () => {
       await app.get(SkillLibrary).register(g.teamId); // what the backend does at startup (skipped under test)
       const skills = (await http().get('/api/projects/forger/settings/skills').expect(200)).body as { id: string; name: string; enabled?: boolean; detail?: string }[];

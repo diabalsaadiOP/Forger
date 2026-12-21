@@ -1,3 +1,5 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
 import type { Tone } from "./badge";
 
 export type Stage = {
@@ -24,7 +26,18 @@ function Marker({ state }: { state: Stage["state"] }) {
 // State is also spoken, so it never relies on the marker's color alone.
 const stateWord = { done: "Done", current: "In progress", gate: "Waiting for approval", pending: "Pending" };
 
-export function StageList({ stages, orientation = "vertical" }: { stages: Stage[]; orientation?: "vertical" | "horizontal" }) {
+/** A stage name that opens that stage's page when the list is navigable. */
+function Name({ label, hrefFor, selected }: { label: string; hrefFor?: (label: string) => string | undefined; selected?: string }): ReactNode {
+  const href = hrefFor?.(label);
+  if (!href) return label;
+  return (
+    <Link href={href} aria-current={selected === label ? "true" : undefined} className="rounded-sm underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent aria-[current=true]:underline">
+      {label}
+    </Link>
+  );
+}
+
+export function StageList({ stages, orientation = "vertical", hrefFor, selected }: { stages: Stage[]; orientation?: "vertical" | "horizontal"; hrefFor?: (label: string) => string | undefined; selected?: string }) {
   if (orientation === "horizontal") {
     return (
       <ol aria-label="Pipeline stages" className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
@@ -40,7 +53,7 @@ export function StageList({ stages, orientation = "vertical" }: { stages: Stage[
                 {s.state === "done" ? "✓" : s.state === "gate" ? "◆" : "○"}
               </span>
               <span className="sr-only">{stateWord[s.state]}: </span>
-              {s.label}
+              <Name label={s.label} hrefFor={hrefFor} selected={selected} />
               {s.meta && <span className="text-xs text-muted">{s.meta}</span>}
               {s.note && <span className={`text-xs ${noteColor[s.note.tone]}`}>{s.note.text}</span>}
             </span>
@@ -68,7 +81,9 @@ export function StageList({ stages, orientation = "vertical" }: { stages: Stage[
         >
           <Marker state={s.state} />
           <span className="sr-only">{stateWord[s.state]}: </span>
-          <span className={`grow ${s.state === "gate" || s.state === "current" ? "font-semibold" : ""}`}>{s.label}</span>
+          <span className={`grow ${s.state === "gate" || s.state === "current" || selected === s.label ? "font-semibold" : ""}`}>
+            <Name label={s.label} hrefFor={hrefFor} selected={selected} />
+          </span>
           {s.meta && <span className="text-xs text-muted">{s.meta}</span>}
           {s.note && <span className={`text-xs ${noteColor[s.note.tone]}`}>{s.note.text}</span>}
         </li>

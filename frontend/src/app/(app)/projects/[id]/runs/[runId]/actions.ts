@@ -53,6 +53,17 @@ export async function resumeRunAction(projectId: string, runId: string): Promise
   return {};
 }
 
+/** Chooses the model of one stage of the run; it applies the next time that stage runs. */
+export async function setStageModelAction(projectId: string, runId: string, stage: string, model: string): Promise<ActionState> {
+  try {
+    await api.setRunStageModel(runId, stage, model);
+  } catch (e) {
+    return { error: message(e) };
+  }
+  revalidatePath(`/projects/${projectId}/runs/${runId}`);
+  return {};
+}
+
 export async function cancelRunAction(projectId: string, runId: string): Promise<ActionState> {
   try {
     await api.cancelRun(runId);

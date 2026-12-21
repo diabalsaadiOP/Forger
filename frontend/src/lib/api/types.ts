@@ -159,6 +159,7 @@ export type RunDetail = {
   branchPushed?: boolean; // false: nothing was pushed to Git, the patch is a proposal. Undefined for seeded and mock runs.
   foundation?: FoundationState; // absent on runs from before the foundation workflow
   mode?: "sandbox" | "text"; // set once the build started; absent for seeded and mock runs (read as text)
+  stageModels?: Record<string, string>; // the model each stage uses now, by stage key (see lib/stage-nav.ts)
 };
 
 export type ToolCall = { name: string; input: string; result: string };
@@ -303,6 +304,8 @@ export interface ForgerApi {
   answerRun(runId: string, answers: { id: string; text: string }[], done?: boolean): Promise<RunDetail>;
   /** Continues a failed or cancelled run where it stopped; 409 for any other status. */
   resumeRun(runId: string): Promise<RunDetail>;
+  /** Chooses the model of one stage; it applies the next time that stage runs. 409 for a finished run. */
+  setRunStageModel(runId: string, stage: string, model: string): Promise<RunDetail>;
   /** Saves one assistant answer (with its sources) to a project. Nothing is saved without this call. */
   saveChatToProject(messageId: string, projectId: string): Promise<{ id: string | number; title: string; projectId: string; projectName: string }>;
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MODEL_STAGES } from './runs.types.js';
 
 const modelId = z.string().trim().min(1, 'A model id is required');
 
@@ -13,6 +14,8 @@ export type StartRun = z.infer<typeof startRunSchema>;
 export const approveSchema = z.object({ note: z.string().trim().max(1000).optional() });
 export const rejectSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required to send a plan back.').max(1000) });
 export const idSchema = z.string().trim().min(1).max(100);
+export const stageSchema = z.enum(MODEL_STAGES);
+export const stageModelSchema = z.object({ model: z.string().trim().min(1).max(100) });
 export const recentSchema = z.object({ recent: z.stringbool().optional() });
 
 /** Answers to the interview questions: any question can be left out (it is recorded as "I don't know"). */
