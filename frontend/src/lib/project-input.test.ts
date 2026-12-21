@@ -80,3 +80,17 @@ describe("parseCreateProject", () => {
     for (const name of ["new", "New", " NEW "]) expect(parseCreateProject({ ...ok, name })).toMatchObject({ ok: false, errors: { name: expect.stringContaining("reserved") } });
   });
 });
+
+describe("parseCreateProject without a GitHub repository", () => {
+  it("is valid with no repoUrl and sends none", () => {
+    expect(parseCreateProject({ name: "Notes", personaId: "interview" })).toEqual({ ok: true, value: { name: "Notes", personaId: "interview" } });
+  });
+  it("validates the repository only when it is provided", () => {
+    expect(parseCreateProject({ name: "Notes", repoUrl: "", personaId: "interview" })).toMatchObject({ ok: false, errors: { repoUrl: expect.any(String) } });
+    expect(parseCreateProject({ name: "Notes", repoUrl: "https://gitlab.com/a/b", personaId: "interview" })).toMatchObject({ ok: false });
+    expect(parseCreateProject({ name: "Notes", repoUrl: "github.com/a/b", personaId: "interview" })).toMatchObject({ ok: true, value: { repoUrl: "github.com/a/b" } });
+  });
+  it("still checks the name", () => {
+    expect(parseCreateProject({ name: "", personaId: "interview" })).toMatchObject({ ok: false, errors: { name: expect.any(String) } });
+  });
+});

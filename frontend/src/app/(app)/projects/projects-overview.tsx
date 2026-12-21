@@ -9,6 +9,7 @@ import { Panel } from "@/components/ui/panel";
 import type { Project } from "@/lib/api/types";
 import { projectBadge, timeAgo } from "@/lib/format";
 import { personaLabel } from "@/lib/persona-input";
+import { repoLabel, searchableText, truncateMiddle } from "@/lib/repo-label";
 import { ProjectsHeader } from "./projects-header";
 
 function NewProjectButton() {
@@ -22,7 +23,7 @@ function NewProjectButton() {
 export function ProjectsOverview({ projects, now }: { projects: Project[]; now: string }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
-  const shown = projects.filter((p) => !q || p.name.toLowerCase().includes(q) || p.repoUrl.toLowerCase().includes(q));
+  const shown = projects.filter((p) => !q || p.name.toLowerCase().includes(q) || searchableText(p).includes(q));
 
   if (projects.length === 0) {
     return (
@@ -77,7 +78,17 @@ export function ProjectsOverview({ projects, now }: { projects: Project[]; now: 
                   <span className="text-base font-semibold">{p.name}</span>
                   <Badge tone={badge.tone}>{badge.label}</Badge>
                 </div>
-                <span className="font-mono text-[12.5px] text-muted">{p.repoUrl}</span>
+                {(() => {
+                  const repo = repoLabel(p);
+                  return repo.kind === "local" ? (
+                    <span className="flex min-w-0 items-baseline gap-2 text-[12.5px] text-muted" title={repo.text}>
+                      <span className="shrink-0">{repo.label}</span>
+                      <span className="min-w-0 font-mono">{truncateMiddle(repo.text, 38)}</span>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[12.5px] text-muted">{repo.text}</span>
+                  );
+                })()}
                 <div className="flex flex-wrap gap-1.5">
                   <Chip>Persona · {personaLabel(p.persona)}</Chip>
                   <Chip>{p.skillCount} skills</Chip>

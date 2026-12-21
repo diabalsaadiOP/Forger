@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { api } from "@/lib/api";
 import { parseTab, resolveOverrides, SETTINGS_TABS } from "@/lib/settings";
 import { AddSkillForm } from "./add-skill-form";
+import { isLocalProject } from "@/lib/repo-label";
 import { DangerZone } from "./danger-zone";
 import { RepoTokenForm } from "./repo-token-form";
 import { AddPersonaForm, PersonasTable } from "./personas";
@@ -36,7 +37,18 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
         <p className="m-0 mt-1.5 text-muted">Team items apply to every project. Project items add to them or override one with the same name.</p>
       </div>
 
-      <RepoTokenForm projectId={id} tokenSet={project.repoTokenSet === true} />
+      {isLocalProject(project) ? (
+        <Panel as="section" aria-labelledby="local-repo" className="flex flex-col gap-1.5 px-5 py-[18px]">
+          <h2 id="local-repo" className="m-0 text-[15px] font-semibold">
+            Local project folder
+          </h2>
+          <p className="m-0 text-[13.5px] leading-normal text-text3">
+            This project has no GitHub repository, so there is no token to set. Its runs create branches in <span className="break-all font-mono text-text2">{project.localPath}</span>.
+          </p>
+        </Panel>
+      ) : (
+        <RepoTokenForm projectId={id} tokenSet={project.repoTokenSet === true} />
+      )}
 
       <nav aria-label="Settings sections" className="flex flex-wrap gap-1 border-b border-border">
         {SETTINGS_TABS.map((t) => {
@@ -84,7 +96,7 @@ async function Settings({ params, searchParams }: Pick<PageProps<"/projects/[id]
         </Panel>
       </div>
 
-      <DangerZone projectId={id} name={project.name} inProgress={project.status !== "idle"} />
+      <DangerZone projectId={id} name={project.name} inProgress={project.status !== "idle"} localPath={isLocalProject(project) ? project.localPath : undefined} />
     </div>
   );
 }

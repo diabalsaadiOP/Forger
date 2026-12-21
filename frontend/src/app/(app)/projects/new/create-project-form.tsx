@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 import type { Persona } from "@/lib/api/types";
@@ -23,12 +23,13 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 
 export function CreateProjectForm({ personas }: { personas: Persona[] }) {
   const router = useRouter();
+  const [useGithub, setUseGithub] = useState(false); // opt-in: with no repository the server makes a local git folder
   const [state, action, pending] = useActionState<CreateProjectState, FormData>(async (prev, formData) => {
     // The files go one by one after the project exists, so one big request never has to carry them all.
     const files = formData.getAll("documents").filter((f): f is File => f instanceof File && f.name !== "");
     formData.delete("documents");
     const name = String(formData.get("name") ?? "");
-    const repoUrl = String(formData.get("repoUrl") ?? "");
+    const repoUrl = formData.has("repoUrl") ? String(formData.get("repoUrl")) : undefined;
     const personaId = String(formData.get("personaId") ?? "");
     const bad = files.map((f) => ({ f, error: validateUpload(f) })).find((x) => x.error);
     // shortcut: the chosen files are cleared when the form is shown again after an error; the user picks them again
@@ -68,6 +69,15 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
           </span>
         </label>
 
+        <div className="flex flex-col gap-2">
+          <label className="flex w-fit items-center gap-2 text-[13px] text-text2">
+            <input type="checkbox" checked={useGithub} onChange={(e) => setUseGithub(e.target.checked)} aria-describedby="local-help" className="size-4 accent-accent" />
+            Connect a GitHub repository
+          </label>
+          <span id="local-help" className="text-[12.5px] text-muted">
+            Without one, Forger keeps this project&apos;s code in a local git folder it creates for you (on this machine, under ~/forger-projects/&lt;name&gt;). Each run adds a branch you can merge.
+          </span>
+          {useGithub && (
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
           Repository
           <input
@@ -87,6 +97,8 @@ export function CreateProjectForm({ personas }: { personas: Persona[] }) {
             A GitHub repository: github.com/owner/repo or its https URL. You add the access token next.
           </span>
         </label>
+          )}
+        </div>
 
         <label className="flex flex-col gap-1.5 text-[13px] text-muted">
           Persona

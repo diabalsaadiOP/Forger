@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exitPresentation, patchUrl, qaTone, runOutcome, safeGithubUrl, workingCopy } from "./run-view";
+import { exitPresentation, localBranch, mergeCommand, patchUrl, qaTone, runOutcome, safeGithubUrl, workingCopy } from "./run-view";
 
 describe("safeGithubUrl", () => {
   it("accepts https GitHub branch URLs", () => {
@@ -96,5 +96,26 @@ describe("canResume", () => {
     const { canResume } = await import("./run-view");
     expect(["failed", "cancelled"].map(canResume)).toEqual([true, true]);
     expect(["running", "waiting", "done"].map(canResume)).toEqual([false, false, false]);
+  });
+});
+
+describe("local project runs", () => {
+  const notice = "Created the branch forger/run-7 in the local project folder (/home/me/forger-projects/notes). Merge it there when you like it.";
+  it("a branch created in the local folder is its own outcome, with no GitHub link", () => {
+    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice }, {})).toEqual({ kind: "local", branch: "forger/run-7", path: "/home/me/forger-projects/notes" });
+  });
+  it("GitHub outcomes are unchanged", () => {
+    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice: "Pushed." }, { branchUrl: "https://github.com/o/r/tree/b" }).kind).toBe("pushed");
+    expect(runOutcome({ mode: "sandbox", branchPushed: false, notice: "Not pushed: no repository token is set for this project." }, {}).kind).toBe("not-pushed");
+    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice: "Something else" }, {}).kind).toBe("not-pushed");
+  });
+  it("localBranch reads the notice", () => {
+    expect(localBranch(notice)).toEqual({ branch: "forger/run-7", path: "/home/me/forger-projects/notes" });
+    expect(localBranch("Not pushed: no token")).toBeNull();
+    expect(localBranch(undefined)).toBeNull();
+  });
+  it("the merge command quotes the path", () => {
+    expect(mergeCommand("/home/me/my app", "forger/run-7")).toBe('git -C "/home/me/my app" merge forger/run-7');
+    expect(mergeCommand('/a"b$c`d', "forger/run-1")).toBe('git -C "/a\\"b\\$c\\`d" merge forger/run-1');
   });
 });

@@ -43,18 +43,19 @@ export function parseGithubRepo(raw: string): Parsed<string> {
 /** Delete confirmation: the typed text must be the project's exact name (no trimming, no case folding). */
 export const confirmationMatches = (typed: string, name: string) => name.length > 0 && typed === name;
 
-export type ProjectInput = { name: string; repoUrl: string; personaId: string }; // "interview" or a stored persona; never empty
+export type ProjectInput = { name: string; repoUrl?: string; personaId: string }; // no repoUrl: the server creates a local git folder // "interview" or a stored persona; never empty
 export type FieldErrors = { name?: string; repoUrl?: string; documents?: string };
 
 /** Validates the whole form; every failing field gets its message so they can all be shown inline. */
-export function parseCreateProject(raw: { name: string; repoUrl: string; personaId: string }): { ok: true; value: ProjectInput } | { ok: false; errors: FieldErrors } {
+/** `repoUrl` undefined means "no GitHub repository" (the box is unchecked): nothing to validate. A string, even an empty one, is validated. */
+export function parseCreateProject(raw: { name: string; repoUrl?: string; personaId: string }): { ok: true; value: ProjectInput } | { ok: false; errors: FieldErrors } {
   const name = parseProjectName(raw.name);
-  const repo = parseGithubRepo(raw.repoUrl);
+  const repo = raw.repoUrl === undefined ? undefined : parseGithubRepo(raw.repoUrl);
   const personaId = raw.personaId.trim() || INTERVIEW_PERSONA;
   const errors: FieldErrors = {};
   if (!name.ok) errors.name = name.error;
   else if (name.value.toLowerCase() === "new") errors.name = '"new" is reserved. Choose another project name.';
-  if (!repo.ok) errors.repoUrl = repo.error;
-  if (name.ok && repo.ok && !errors.name) return { ok: true, value: { name: name.value, repoUrl: repo.value, personaId } };
+  if (repo && !repo.ok) errors.repoUrl = repo.error;
+  if (name.ok && !errors.name && !errors.repoUrl) return { ok: true, value: { name: name.value, ...(repo?.ok ? { repoUrl: repo.value } : {}), personaId } };
   return { ok: false, errors };
 }

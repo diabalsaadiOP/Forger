@@ -7,7 +7,8 @@ export type Session = {
 export type Project = {
   id: string;
   name: string;
-  repoUrl: string;
+  repoUrl: string; // "local:<id>" for a project without a GitHub repository
+  localPath?: string; // the local git folder of such a project
   persona: { id: string; name: string }; // id "" and name "Not set yet" when the project has no persona
   skillCount: number;
   mcpCount: number;
@@ -231,7 +232,7 @@ export type SettingItem = {
   enabled?: boolean;
 };
 
-export type CreateProjectInput = { name: string; repoUrl: string; personaId?: string };
+export type CreateProjectInput = { name: string; repoUrl?: string /* omitted: a local git folder is created */; personaId?: string };
 export type PersonaInput = { name: string; summary: string };
 export type AddPersonaInput = PersonaInput & { scope: Scope };
 export type AddSkillInput = { gitUrl: string; scope: Scope };

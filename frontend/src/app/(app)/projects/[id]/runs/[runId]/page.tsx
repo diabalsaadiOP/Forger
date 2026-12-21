@@ -13,8 +13,8 @@ import { personaLabel } from "@/lib/persona-input";
 import { diffTotals, formatTokenCount, runStats, timeAgo } from "@/lib/format";
 import { foundationNote, foundationView, foundationWorking } from "@/lib/foundation";
 import { statusPresentation } from "@/lib/run-poll";
-import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy, canResume } from "@/lib/run-view";
-import { ApprovalFooter, CancelRunButton, CopyBranchButton, ResumeRunButton } from "./run-actions";
+import { exitPresentation, type QaCommand, patchUrl, qaTone, runOutcome, workingCopy, canResume, mergeCommand } from "@/lib/run-view";
+import { ApprovalFooter, CancelRunButton, CopyBranchButton, CopyCommandButton, ResumeRunButton } from "./run-actions";
 import { AnswersPanel, ReviewPanel } from "./foundation-panels";
 import { RunProgress } from "./run-progress";
 import { UsageByAgent } from "@/components/ui/usage-table";
@@ -281,6 +281,28 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
             Pushed to GitHub as <span className="break-all font-mono">{run.branch}</span>.
           </p>
         )}
+        {outcome.kind === "local" && (
+          <div role="note" className="flex flex-col gap-2 border-b border-divider px-5 py-3 text-[13px] leading-normal text-text2">
+            <span className="font-semibold text-text">
+              <span aria-hidden className="text-good">✓ </span>Branch created in your local folder
+            </span>
+            <span>
+              Branch <span className="break-all font-mono">{outcome.branch ?? run.branch}</span>
+              {outcome.path && (
+                <>
+                  {" "}in <span className="break-all font-mono">{outcome.path}</span>
+                </>
+              )}
+              . Nothing was pushed.
+            </span>
+            {outcome.path && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <code className="min-w-0 break-all rounded-md border border-border bg-bg2 px-2.5 py-1.5 font-mono text-xs">{mergeCommand(outcome.path, outcome.branch ?? run.branch)}</code>
+                <CopyCommandButton command={mergeCommand(outcome.path, outcome.branch ?? run.branch)} />
+              </div>
+            )}
+          </div>
+        )}
         {outcome.kind === "pushed-unsafe" && (
           <p className="m-0 break-all border-b border-divider px-5 py-2.5 text-[13px] text-text3">
             <span aria-hidden className="text-warn">◆ </span>
@@ -343,7 +365,7 @@ async function Run({ params }: { params: Promise<{ id: string; runId: string }> 
   // A sandbox run keeps its plan while Dev, QA and Review work: show the phase next to it.
   const sandboxWorking = run.mode === "sandbox" && run.status === "running" && !!run.plan && !/architect|approval/i.test(run.stage);
   // The notice already sits inside the working panel or the not-pushed note in these cases.
-  const noticeShownBelow = (run.status === "running" && (!run.plan || sandboxWorking)) || (!!run.result && runOutcome(run, run.result).kind === "not-pushed");
+  const noticeShownBelow = (run.status === "running" && (!run.plan || sandboxWorking)) || (!!run.result && ["not-pushed", "local"].includes(runOutcome(run, run.result).kind));
   const view = foundationView(run);
   const note = foundationNote(run.foundation);
   return (

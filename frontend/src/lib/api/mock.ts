@@ -10,6 +10,9 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 
+// Where a local project's git folder goes (the backend default is ~/forger-projects/<project-id>).
+const LOCAL_ROOT = "/home/you/forger-projects";
+
 const projects = (): Project[] => [
   {
     id: "client-portal",
@@ -43,12 +46,24 @@ const projects = (): Project[] => [
     status: "idle",
     lastRun: { request: "Health check endpoint", startedAt: ago(2 * DAY) },
   },
+  {
+    id: "notes-app",
+    name: "Notes app",
+    repoUrl: "local:notes-app",
+    localPath: `${LOCAL_ROOT}/notes-app`,
+    persona: { id: "forger-house", name: "Forger house style" },
+    skillCount: 6,
+    mcpCount: 0,
+    status: "idle",
+    lastRun: { request: "Add tags to notes", startedAt: ago(DAY) },
+  },
 ];
 
 const runs = (): RunSummary[] => [
   { id: "run-142", projectId: "client-portal", projectName: "Client portal", request: "Add SSO login with Google", status: "waiting", stage: "Approval gate", branch: "forger/run-142", startedAt: ago(12 * MIN) },
   { id: "run-141", projectId: "billing", projectName: "Billing service", request: "Retry failed webhooks with backoff", status: "running", stage: "QA", branch: "forger/run-141", startedAt: ago(3 * MIN) },
   { id: "run-138", projectId: "billing", projectName: "Billing service", request: "Add refunds endpoint", status: "failed", stage: "Dev", branch: "forger/run-138", startedAt: ago(5 * 60 * MIN) },
+  { id: "run-137", projectId: "notes-app", projectName: "Notes app", request: "Add tags to notes", status: "done", stage: "Done", branch: "forger/run-137", startedAt: ago(DAY) },
   { id: "run-139", projectId: "billing", projectName: "Billing service", request: "Export invoices as CSV", status: "done", stage: "Done", branch: "forger/run-139", startedAt: ago(DAY) },
 ];
 
@@ -158,8 +173,11 @@ export const mockApi: ForgerApi = {
     const id = slugify(name);
     if (id === "new") throw new Error('"new" is reserved. Choose another project name.');
     if (personaId && personaId !== INTERVIEW_PERSONA && !teamPersonas().some((x) => x.id === personaId)) throw new Error("Choose one of the team personas.");
-    if (allProjects().some((p) => p.id === id)) throw new Error(`A project named "${name}" already exists.`);
-    const project: Project = { id, name, repoUrl, persona: { id: "", name: "Not set yet" }, skillCount: 0, mcpCount: 0, status: "idle" };
+    const clash = allProjects().find((p) => p.id === id);
+    if (clash && !repoUrl && clash.localPath) throw new Error(`A folder named ${id} already exists in ${LOCAL_ROOT}. Choose another project name.`);
+    if (clash) throw new Error(`A project named "${name}" already exists.`);
+    // no GitHub repository: the real server creates a local git folder (README, .gitignore, a first commit on main)
+    const project: Project = { id, name, ...(repoUrl ? { repoUrl } : { repoUrl: `local:${id}`, localPath: `${LOCAL_ROOT}/${id}` }), persona: { id: "", name: "Not set yet" }, skillCount: 0, mcpCount: 0, status: "idle" };
     created.push(project);
     choosePersona(id, personaId === INTERVIEW_PERSONA ? "" : (personaId ?? ""));
     return withFlag(project);
@@ -189,7 +207,7 @@ export const mockApi: ForgerApi = {
     if (!project) return null;
     return {
       project,
-      repo: project.repoUrl.replace(/^github\.com\//, ""),
+      repo: project.localPath ?? project.repoUrl.replace(/^github\.com\//, ""),
       baseBranch: "main",
       nextBranch: "forger/run-143",
       // the project's own persona first, so it is the default

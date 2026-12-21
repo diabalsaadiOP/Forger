@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "@/lib/api";
 import { INTERVIEW_PERSONA } from "@/lib/persona-input";
+import { isLocalProject } from "@/lib/repo-label";
 import { DangerZone } from "../../settings/danger-zone";
 import { RunForm } from "./run-form";
 
@@ -29,8 +30,8 @@ async function NewRun({ params }: { params: Promise<{ id: string }> }) {
         <aside aria-label="Run context" className="flex flex-[1_1_300px] flex-col gap-3.5">
           <Panel padded={false}>
             <div className="p-4">
-              <SectionLabel>Repository</SectionLabel>
-              <div className="font-mono text-[12.5px]">{setup.repo}</div>
+              <SectionLabel>{isLocalProject(project) ? "Local folder" : "Repository"}</SectionLabel>
+              <div className="break-all font-mono text-[12.5px]">{setup.repo}</div>
               <div className="mt-1.5 text-[12.5px] text-muted">
                 Base <span className="font-mono text-text3">{setup.baseBranch}</span> · output to <span className="font-mono text-text3">{setup.nextBranch}</span>
               </div>

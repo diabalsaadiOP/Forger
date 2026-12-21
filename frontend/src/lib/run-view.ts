@@ -35,8 +35,20 @@ export type RunOutcome =
   | { kind: "pushed"; url: string }
   | { kind: "pushed-unsafe"; text: string } // a branchUrl that is not a GitHub https URL: shown as text, never linked
   | { kind: "not-pushed"; reason?: string } // sandbox run, nothing pushed
+  | { kind: "local"; branch?: string; path?: string } // a branch created inside the project's local git folder (nothing pushed)
   | { kind: "proposal" } // text mode, as before
   | { kind: "legacy" }; // seeded or mock run: the old link built from repoUrl
+
+/** The backend's notice for a local project: "Created the branch forger/run-N in the local project folder (<path>). Merge it there when you like it." */
+export function localBranch(notice: string | undefined): { branch?: string; path?: string } | null {
+  if (!notice || !/in the local project folder/i.test(notice)) return null;
+  return { branch: /Created the branch (\S+) in the local/i.exec(notice)?.[1], path: /local project folder \((.+)\)\. Merge/i.exec(notice)?.[1] };
+}
+
+/** `git -C "<path>" merge <branch>`, with the path quoted for a POSIX shell. */
+export function mergeCommand(path: string, branch: string): string {
+  return `git -C "${path.replace(/(["\\$`])/g, "\\$1")}" merge ${branch}`;
+}
 
 /** Which branch note or link a finished run gets. */
 export function runOutcome(run: Pick<RunDetail, "mode" | "branchPushed" | "notice">, result: Pick<RunResult, "branchUrl">): RunOutcome {
@@ -45,6 +57,8 @@ export function runOutcome(run: Pick<RunDetail, "mode" | "branchPushed" | "notic
       const url = safeGithubUrl(result.branchUrl);
       return url ? { kind: "pushed", url } : { kind: "pushed-unsafe", text: result.branchUrl };
     }
+    const local = localBranch(run.notice);
+    if (local && run.branchPushed === true) return { kind: "local", ...local };
     return { kind: "not-pushed", reason: run.notice };
   }
   return run.branchPushed === false ? { kind: "proposal" } : { kind: "legacy" };

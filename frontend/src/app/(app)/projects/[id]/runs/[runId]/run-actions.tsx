@@ -125,6 +125,23 @@ export function CancelRunButton({ projectId, runId }: { projectId: string; runId
   );
 }
 
+/** Copies a command line (for example the merge command of a local project's branch). */
+export function CopyCommandButton({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      className="h-8 px-3 text-[13px]"
+      onClick={async () => {
+        // shortcut: clipboard failures are ignored, as in CopyBranchButton
+        await navigator.clipboard.writeText(command).then(() => setCopied(true), () => {});
+      }}
+    >
+      {copied ? "Copied" : "Copy command"}
+    </Button>
+  );
+}
+
 export function CopyBranchButton({ branch }: { branch: string }) {
   const [copied, setCopied] = useState(false);
   return (

@@ -7,7 +7,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { confirmationMatches } from "@/lib/project-input";
 import { deleteProjectAction, type DeleteProjectState } from "./actions";
 
-export function DangerZone({ projectId, name, inProgress }: { projectId: string; name: string; inProgress: boolean }) {
+export function DangerZone({ projectId, name, inProgress, localPath }: { projectId: string; name: string; inProgress: boolean; localPath?: string }) {
   const [state, action, pending] = useActionState<DeleteProjectState, FormData>(deleteProjectAction.bind(null, projectId), {});
   const [typed, setTyped] = useState("");
   const matches = confirmationMatches(typed, name);
@@ -23,6 +23,11 @@ export function DangerZone({ projectId, name, inProgress }: { projectId: string;
         Deleting this project removes its runs, chats, project settings, repository token and the graph knowledge of this project. Team settings and other projects stay.
         {inProgress ? " Runs in progress will be cancelled." : ""} This cannot be undone.
       </p>
+      {localPath && (
+        <p className="m-0 text-[13.5px]">
+          Its local folder is kept: <span className="break-all font-mono">{localPath}</span>.
+        </p>
+      )}
       <form action={action} className="flex flex-wrap items-end gap-2.5">
         <label className="flex min-w-0 flex-[999_1_320px] flex-col gap-1.5 text-[13px] text-muted">
           <span>
