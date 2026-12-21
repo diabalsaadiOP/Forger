@@ -15,8 +15,6 @@ export const envSchema = z.object({
   FORGER_PROJECTS_DIR: z.string().min(1).optional(),
   // Web search for the Researcher stage (https://tavily.com). Optional: without it the Researcher is switched off and says so.
   TAVILY_API_KEY: z.string().min(1).optional(),
-  // Mistral (https://console.mistral.ai): the Mistral models appear in the pickers when set. Optional like the Gemini key.
-  MISTRAL_API_KEY: z.string().min(1).optional(),
   // Groq (https://console.groq.com): its models appear in the pickers when set.
   GROQ_API_KEY: z.string().min(1).optional(),
   // Encrypts stored repo tokens (AES-256-GCM). Optional so the app boots without it; saving a token answers 503 until it is set.

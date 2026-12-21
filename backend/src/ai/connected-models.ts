@@ -6,11 +6,6 @@
 export const CONNECTED_MODELS = {
   'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite · Google',
   'gemini-3-flash-preview': 'Gemini 3 Flash (preview) · Google',
-  // Mistral (key in MISTRAL_API_KEY): Medium is the strongest; Magistral reasons; Codestral writes code.
-  'mistral-medium-latest': 'Mistral Medium · Mistral',
-  'mistral-small-latest': 'Mistral Small · Mistral',
-  'magistral-medium-latest': 'Magistral Medium (reasoning) · Mistral',
-  'codestral-latest': 'Codestral (code) · Mistral',
   // Groq (key in GROQ_API_KEY): fast open models.
   'openai/gpt-oss-120b': 'GPT-OSS 120B · Groq',
   'openai/gpt-oss-20b': 'GPT-OSS 20B · Groq',
@@ -18,14 +13,14 @@ export const CONNECTED_MODELS = {
 } as const;
 
 export type ConnectedModelId = keyof typeof CONNECTED_MODELS;
-export type ModelProvider = 'google' | 'mistral' | 'groq';
+export type ModelProvider = 'google' | 'groq';
 
 /** Which API serves a connected model. */
 export const providerOf = (id: ConnectedModelId): ModelProvider =>
-  id.startsWith('gemini') ? 'google' : /^(mistral|magistral|codestral)/.test(id) ? 'mistral' : 'groq';
+  id.startsWith('gemini') ? 'google' : 'groq';
 
 /** The env key of each provider: its models are usable only when it is set. */
-export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', mistral: 'MISTRAL_API_KEY', groq: 'GROQ_API_KEY' } as const;
+export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', groq: 'GROQ_API_KEY' } as const;
 
 /** The models of one provider, for registering its picker row. */
 export const modelsOf = (provider: ModelProvider): { id: string; label: string }[] =>

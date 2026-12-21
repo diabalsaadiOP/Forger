@@ -1,6 +1,5 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
-import { createMistral } from '@ai-sdk/mistral';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LanguageModel } from 'ai';
@@ -18,7 +17,6 @@ export function aiCallOptions(signal?: AbortSignal) {
 @Injectable()
 export class ModelRegistry {
   private google?: ReturnType<typeof createGoogleGenerativeAI>;
-  private mistral?: ReturnType<typeof createMistral>;
   private groq?: ReturnType<typeof createGroq>;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
@@ -47,7 +45,6 @@ export class ModelRegistry {
     const provider = providerOf(optionId as ConnectedModelId);
     const apiKey = this.config.get(PROVIDER_KEY[provider], { infer: true });
     if (!apiKey) throw new ServiceUnavailableException(`The ${provider} models are not configured: set ${PROVIDER_KEY[provider]} in backend/.env.`);
-    if (provider === 'mistral') return (this.mistral ??= createMistral({ apiKey }))(optionId);
     if (provider === 'groq') return (this.groq ??= createGroq({ apiKey }))(optionId);
     return (this.google ??= createGoogleGenerativeAI({ apiKey }))(optionId);
   }

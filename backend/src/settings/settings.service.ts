@@ -58,7 +58,6 @@ export class SettingsService implements SettingsReader, PersonaWriter, OnApplica
 
   async registerProviders(teamId: string): Promise<number> {
     const providers = [
-      { provider: 'mistral', name: 'Mistral', detail: 'Medium, Small, Magistral, Codestral' },
       { provider: 'groq', name: 'Groq', detail: 'GPT-OSS, Qwen' },
     ] as const;
     let added = 0;

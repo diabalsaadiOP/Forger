@@ -3,7 +3,8 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
-import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
+import { APICallError, RetryError } from 'ai';
+import { DEFAULT_MODEL_ID, providerOf, type ConnectedModelId } from '../ai/connected-models.js';
 import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, LOCAL_REPOS, SKILL_GUIDANCE, type SkillGuidance, type LocalRepos, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { projects as projectsTable } from '../projects/projects.schema.js';
@@ -83,6 +84,15 @@ const SCREEN_RETRY: RetryPolicy = { scheduleMs: [4_000], maxTotalWaitMs: 15_000 
 const SCREEN_MODEL = 'gemini-3-flash-preview';
 
 const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
+
+const PROVIDER_NAME = { google: 'Gemini', groq: 'Groq' } as const;
+/** A key the provider refuses (401), a plan that is missing (402) or a model the key may not use (403): waiting cannot help, another model or key can. */
+const refusedNotice = (label: string, modelId: string) =>
+  `The ${label} agent could not run: ${PROVIDER_NAME[providerOf(modelId as ConnectedModelId)]} did not accept the key for ${modelId} (a missing subscription or no access to this model). Choose another model for this stage, then resume the run.`;
+const isRefused = (error: unknown) => {
+  const e = RetryError.isInstance(error) && error.lastError ? error.lastError : error;
+  return APICallError.isInstance(e) && [401, 402, 403].includes(e.statusCode ?? 0);
+};
 
 const unavailableNotice = (label: string, e: ProviderUnavailableError) =>
   e.kind === 'quota'
@@ -1018,6 +1028,13 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     });
   }
 
+  /** The model a stage uses now: its own choice, else the run's model for its role (the document stages use the Architect's). */
+  private stageModel(row: RunRow, label: string): string {
+    const key = label.toLowerCase() as ModelStage;
+    const role = (['dev', 'qa', 'review'].includes(key) ? key : 'architect') as RunRole;
+    return row.artifacts?.stageModels?.[key] ?? row.models?.[role] ?? DEFAULT_MODEL_ID;
+  }
+
   /** A model or system error: the run fails with a safe notice (detail only in the server log). */
   private async fail(row: RunRow, role: RunRole, error: unknown, signal: AbortSignal, label: string = STAGE_OF[role]): Promise<void> {
     if (error instanceof Stop || signal.aborted) return;
@@ -1026,7 +1043,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       status: 'failed',
       stage: 'Failed',
       stages: stagesFailed(row.stages, label),
-      notice: error instanceof ProviderUnavailableError ? unavailableNotice(label, error) : failureNotice(label),
+      notice: isRefused(error) ? refusedNotice(label, this.stageModel(row, label)) : error instanceof ProviderUnavailableError ? unavailableNotice(label, error) : failureNotice(label),
     });
     if (failed) await this.graph.syncRun(row.teamId, failed);
   }

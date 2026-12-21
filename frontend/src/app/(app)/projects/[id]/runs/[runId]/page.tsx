@@ -375,7 +375,7 @@ async function StagePanel({ run, projectId, stage, options }: { run: RunDetail; 
     <section aria-label={`${stage.label} stage`} className="flex min-w-0 flex-[999_1_460px] flex-col gap-4 rounded-lg border border-border bg-panel p-5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2 className="m-0 text-[15px] font-semibold">
-          {stage.label} <span className="font-normal text-muted">· {stage.state === "done" ? "done" : stage.state === "pending" ? "not started" : stage.state === "gate" ? "waiting for approval" : "in progress"}</span>
+          {stage.label} <span className="font-normal text-muted">· {stage.meta === "failed" ? "failed" : stage.state === "done" ? "done" : stage.state === "pending" ? "not started" : stage.state === "gate" ? "waiting for approval" : "in progress"}</span>
         </h2>
         <nav aria-label="Stage navigation" className="flex gap-4">
           {prev ? <Link href={href(prev.label)} className={link}>← {prev.label}</Link> : <span className="text-[13px] text-faint">← Back</span>}
