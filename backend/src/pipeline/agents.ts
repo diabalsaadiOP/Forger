@@ -10,7 +10,7 @@ import { devSchema, personaCheckSchema, planSchema, qaSchema, reviewSchema, type
 
 /** `onUsage` receives what each finished model call used (the whole tool loop counts as one call). It must not throw. */
 export type AgentCtx = { model: LanguageModel; signal?: AbortSignal; onUsage?: (usage: UsageInfo) => Promise<void> | void };
-export type GraphHit = { kind: string; title: string; summary: string };
+export type GraphHit = { kind: string; title: string; summary: string; /** The run it came from, its project, and what it was based on (the graph's relationships). */ run?: string | null; project?: string | null; basedOn?: string[] };
 export type GraphLookup = (query: string) => Promise<GraphHit[]>;
 export type Usage = { tokens: number };
 
@@ -45,6 +45,12 @@ export type ArchitectResult = {
   toolCallTotal: number;
 };
 
+/** How a hit connects to the rest of the graph, as a short suffix: the run it came from, its project, what it was based on. */
+const related = (h: GraphHit): string => {
+  const parts = [h.run ? `from run "${h.run.slice(0, 80)}"` : '', h.project ? `project ${h.project.slice(0, 60)}` : '', h.basedOn?.length ? `based on ${h.basedOn.map((b) => `"${b.slice(0, 60)}"`).join(', ')}` : ''].filter(Boolean);
+  return parts.length ? ` (${parts.join('; ')})` : '';
+};
+
 /** The one fixed, bounded graph tool (Architect and Review). Results are untrusted data: delimited and truncated. */
 export function graphSearchTool(lookup: GraphLookup) {
   return tool({
@@ -52,7 +58,7 @@ export function graphSearchTool(lookup: GraphLookup) {
     inputSchema: z.object({ query: z.string().trim().min(2).max(80) }),
     execute: async ({ query }) => {
       const hits = (await lookup(query).catch(() => [])).slice(0, MAX_HITS);
-      return `<graph_results>\n${hits.map((h) => `- [${h.kind}] ${h.title.slice(0, 120)}: ${h.summary.slice(0, 200)}`).join('\n') || 'No results.'}\n</graph_results>`;
+      return `<graph_results>\n${hits.map((h) => `- [${h.kind}] ${h.title.slice(0, 120)}: ${h.summary.slice(0, 200)}${related(h)}`).join('\n') || 'No results.'}\n</graph_results>`;
     },
   });
 }

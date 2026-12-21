@@ -5,6 +5,8 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
     globals: true,
+    // drops what a crashed run left behind in the live databases (test/global-cleanup.ts)
+    globalSetup: ['./test/global-cleanup.ts'],
     root: './',
     fileParallelism: false,
     include: ['**/*.container-spec.ts'],

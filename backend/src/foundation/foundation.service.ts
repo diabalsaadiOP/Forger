@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, count, eq, sql } from 'drizzle-orm';
-import type { DocKind, FoundationKind, ProjectDocRecord, ProjectDocs } from '../contracts/services.js';
+import { docNodeId, type DocKind, type FoundationKind, type ProjectDocRecord, type ProjectDocs } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
 import { MAX_DOC_CHARS, cleanName, extractText } from './extract-text.js';
@@ -12,8 +12,18 @@ const GRAPH_TIMEOUT_MS = 3_000;
 
 // Fixed Cypher, values as parameters. Documents are Artifact nodes with no run, so the chat and the Architect's graph search find them.
 const UPSERT_DOC = `
-MERGE (a:Artifact {id: $id, teamId: $teamId})
-SET a.projectId = $projectId, a.runId = '', a.title = $title, a.summary = $summary, a.kind = $kind, a.updatedAt = timestamp()`;
+MERGE (x:Artifact {id: $id, teamId: $teamId})
+SET x.projectId = $projectId, x.runId = '', x.title = $title, x.summary = $summary, x.kind = $kind, x.updatedAt = timestamp()
+WITH x
+MERGE (p:Project {id: $projectId, teamId: $teamId})
+ON CREATE SET p.projectId = $projectId, p.kind = 'project', p.title = $projectId
+MERGE (x)-[:IN_PROJECT]->(p)`;
+// A document is BASED_ON the documents it was written from (what the next agent should read first when it questions this one).
+const BASIS: Record<string, string[]> = { research: ['upload'], business: ['research', 'upload'], authenticity: ['business', 'research'], design: ['authenticity', 'business'] };
+const LINK_BASIS = `
+MATCH (x:Artifact {id: $id, teamId: $teamId})
+MATCH (b:Artifact {teamId: $teamId, projectId: $projectId}) WHERE b.id <> x.id AND b.kind IN $basis
+MERGE (x)-[:BASED_ON]->(b)`;
 const DELETE_DOC = `MATCH (a:Artifact {id: $id, teamId: $teamId}) DETACH DELETE a`;
 
 const toRecord = (r: typeof projectDocs.$inferSelect): ProjectDocRecord => ({
@@ -107,12 +117,15 @@ export class FoundationService implements ProjectDocs {
     return record;
   }
 
-  private nodeId = (projectId: string, id: number) => `doc-${projectId}-${id}`;
+  private nodeId = docNodeId;
 
   private syncGraph(teamId: string, projectId: string, d: ProjectDocRecord): Promise<void> {
-    return this.graphWrite(`document ${d.id}`, () =>
-      this.graph.write(teamId, UPSERT_DOC, { id: this.nodeId(projectId, d.id), projectId, title: d.title.slice(0, 200), summary: summaryOf(d.content), kind: d.kind }),
-    );
+    const id = this.nodeId(projectId, d.id);
+    return this.graphWrite(`document ${d.id}`, async () => {
+      await this.graph.write(teamId, UPSERT_DOC, { id, projectId, title: d.title.slice(0, 200), summary: summaryOf(d.content), kind: d.kind });
+      const basis = BASIS[d.kind];
+      if (basis) await this.graph.write(teamId, LINK_BASIS, { id, projectId, basis });
+    });
   }
 
   /** Best effort and bounded: the knowledge graph being down never fails an upload or an approval. */

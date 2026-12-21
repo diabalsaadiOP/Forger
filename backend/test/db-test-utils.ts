@@ -1,5 +1,6 @@
 // Shared helpers for DB-backed tests against the LIVE Neon and Aura databases.
 // The safety rules from docs/backend-agents.md are enforced here in code; do not re-implement them.
+import { register } from './test-registry.js';
 import { randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -58,6 +59,7 @@ export async function createTestDatabase(service: string, schema: Record<string,
   const env = loadTestEnv();
   const schemaName = `test_${service}_${randomSuffix()}`;
   assertTestSchemaName(schemaName);
+  register('schema', schemaName); // swept after the run even if this suite dies before its teardown
 
   // One Client, not a Pool: session state (search_path) must stay on one connection.
   // Use Neon's direct endpoint, never the pooler: the pooler shares server connections between clients, so a
@@ -108,6 +110,7 @@ export function createTestGraph(service: string): TestGraph {
   const env = loadTestEnv();
   const testRun = `${service}-${randomSuffix()}`;
   const teamId = `test-${testRun}`;
+  register('team', teamId);
   if (process.env.FORGER_TEST_GRAPH === 'off') {
     const off = { read: async () => [], write: async () => undefined, onModuleDestroy: async () => undefined } as unknown as Neo4jService;
     return { testRun, teamId, graph: off, cleanup: async () => undefined };

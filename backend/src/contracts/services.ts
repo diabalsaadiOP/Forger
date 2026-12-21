@@ -149,3 +149,6 @@ export interface WebSearch {
   /** Never throws for a provider failure: an empty list. */
   search(query: string): Promise<WebHit[]>;
 }
+
+/** The id of a project document's node in the knowledge graph (the same everywhere a document is linked). */
+export const docNodeId = (projectId: string, id: number) => `doc-${projectId}-${id}`;

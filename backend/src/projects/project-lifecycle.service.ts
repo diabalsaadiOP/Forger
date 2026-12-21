@@ -14,6 +14,7 @@ import { projects } from './projects.schema.js';
 import { RESERVED_SLUG, slugify, type CreateProject } from './projects.schemas.js';
 
 // Fixed Cypher, values only as parameters. Every node the pipeline writes carries teamId and projectId.
+const UPSERT_PROJECT_NODE = "MERGE (p:Project {id: $id, teamId: $teamId}) SET p.projectId = $id, p.kind = 'project', p.title = $name, p.name = $name, p.repoUrl = $repoUrl, p.updatedAt = timestamp()";
 const DELETE_PROJECT_NODES = 'MATCH (n {teamId: $teamId, projectId: $projectId}) DETACH DELETE n';
 const MAX_CANCEL_PASSES = 3;
 
@@ -23,6 +24,7 @@ const MAX_CANCEL_PASSES = 3;
  */
 @Injectable()
 export class ProjectLifecycleService {
+
   private readonly log = new Logger(ProjectLifecycleService.name);
 
   constructor(
@@ -52,6 +54,8 @@ export class ProjectLifecycleService {
       .onConflictDoNothing()
       .returning({ id: projects.id });
     if (inserted.length === 0) throw new ConflictException(`A project named "${input.name}" already exists.`);
+    // the project's node in the knowledge graph, so everything about it hangs off one place (best effort: a graph outage never fails a create)
+    await this.graph.write(teamId, UPSERT_PROJECT_NODE, { id, name: input.name.slice(0, 120), repoUrl: input.repoUrl.slice(0, 300) }).catch((e: unknown) => this.log.warn(`Project ${id} not added to the graph: ${e instanceof Error ? e.message : String(e)}`));
     return (await this.view.get(teamId, id))!;
   }
 

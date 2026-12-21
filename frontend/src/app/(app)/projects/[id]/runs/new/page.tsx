@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { SectionLabel } from "@/components/ui/section-label";
 import { api } from "@/lib/api";
 import { INTERVIEW_PERSONA } from "@/lib/persona-input";
+import { DangerZone } from "../../settings/danger-zone";
 import { RunForm } from "./run-form";
 
 async function NewRun({ params }: { params: Promise<{ id: string }> }) {
@@ -77,6 +78,9 @@ async function NewRun({ params }: { params: Promise<{ id: string }> }) {
           </Panel>
         </aside>
       </div>
+
+      {/* the same delete as in Settings: type the name to confirm */}
+      <DangerZone projectId={project.id} name={project.name} inProgress={project.status !== "idle"} />
     </div>
   );
 }

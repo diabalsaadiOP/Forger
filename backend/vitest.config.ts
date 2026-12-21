@@ -6,6 +6,8 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
     globals: true,
+    // drops what a crashed run left behind in the live databases (test/global-cleanup.ts)
+    globalSetup: ['./test/global-cleanup.ts'],
     root: './',
     // The live Neon pooler can drop a session's search_path when several test files hit it at once.
     fileParallelism: false,

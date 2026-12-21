@@ -368,6 +368,93 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
     });
 
+    it('the knowledge graph is connected: project, runs, documents and what they were based on', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      const rel = async (cypher: string, params: Record<string, unknown> = {}) => g.graph.read<Record<string, unknown>>(g.teamId, cypher, params);
+      const first = await startOn('forger');
+      for (const kind of ['business', 'authenticity', 'design']) {
+        expect((await atGate(first, 'review')).foundation.draft.kind).toBe(kind);
+        await act(first, 'approve').expect(200);
+      }
+      await waitFor(first, 'waiting');
+      await http().post(`/api/runs/${first}/cancel`).send({}).expect(200);
+      await pipeline.whenIdle();
+
+      // every node hangs off the project
+      const inProject = await rel('MATCH (x)-[:IN_PROJECT]->(p:Project {id: $pid, teamId: $teamId}) RETURN labels(x)[0] AS label, x.kind AS kind ORDER BY label, kind', { pid: 'forger' });
+      expect(inProject.map((r) => `${String(r.label)}:${String(r.kind)}`)).toEqual(expect.arrayContaining(['Run:run', 'Artifact:business', 'Artifact:authenticity', 'Artifact:design', 'Artifact:plan']));
+      // the run produced the documents it got approved, and the documents are based on each other
+      const produced = await rel('MATCH (:Run {id: $id, teamId: $teamId})-[:PRODUCED]->(a:Artifact) RETURN a.kind AS kind ORDER BY kind', { id: first });
+      expect(produced.map((r) => r.kind)).toEqual(expect.arrayContaining(['authenticity', 'business', 'design', 'plan']));
+      const based = await rel('MATCH (a:Artifact {teamId: $teamId})-[:BASED_ON]->(b:Artifact) WHERE a.projectId = $pid RETURN a.kind AS a, b.kind AS b ORDER BY a, b', { pid: 'forger' });
+      expect(based.map((r) => `${String(r.a)}>${String(r.b)}`)).toEqual(expect.arrayContaining(['authenticity>business', 'design>authenticity', 'design>business']));
+
+      // a second run follows the first and USED the approved documents
+      reset();
+      const second = await startOn('forger');
+      await waitFor(second, 'waiting');
+      const chain = await rel('MATCH (r:Run {id: $b, teamId: $teamId})-[:FOLLOWS]->(p:Run) RETURN p.id AS prev', { b: second });
+      expect(chain.map((r) => r.prev)).toEqual([first]);
+      const used = await rel('MATCH (:Run {id: $id, teamId: $teamId})-[:USED]->(d:Artifact) RETURN d.kind AS kind ORDER BY kind', { id: second });
+      expect(used.map((r) => r.kind)).toEqual(expect.arrayContaining(['authenticity', 'business', 'design'])); // (earlier tests leave their own document nodes in this graph)
+      await http().post(`/api/runs/${second}/cancel`).send({}).expect(200);
+      expect(await rel('MATCH (x {teamId: $teamId}) WHERE x.projectId = $pid AND NOT (x)--() RETURN count(x) AS isolated', { pid: 'forger' })).toEqual([{ isolated: 0 }]); // nothing floats free
+    });
+
+    it('the architect\'s graph search shows where a finding came from', async () => {
+      const searched: string[] = [];
+      reset((role, call, s) => {
+        if (role === 'architect' && call === 1) return { toolCall: { query: 'Add dark mode' }, finalAnswer: plan };
+        return happy(role, call, s);
+      });
+      const earlier = await toGate(); // a run on client-portal whose plan is now in the graph
+      await http().post(`/api/runs/${earlier}/cancel`).send({}).expect(200);
+      reset((role, call, s) => {
+        if (role === 'architect' && call === 1) return { toolCall: { query: 'Dark' }, finalAnswer: plan };
+        return happy(role, call, s);
+      });
+      const later = await startOn('client-portal');
+      await waitFor(later, 'waiting');
+      const prompt = mock.prompts.filter((p) => p.includes('graph_results')).at(-1) ?? '';
+      searched.push(prompt);
+      expect(prompt).toContain('from run');
+      await http().post(`/api/runs/${later}/cancel`).send({}).expect(200);
+    });
+
+    it('the Design agent can search the web for references when search is on, and its document only cites what the search returned', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'design') return { toolCall: { query: 'right to left hotel check-in screen patterns' }, tool: 'web_search', finalAnswer: { title: 'Design', markdown: '# Design\n\n## 1 Screen list\n- Check-in\n\n## 8 References\n- [A real pattern](https://example.gov.jo/pdpl)\n- [An invented one](https://invented.example/ui)\n' } };
+        return happy(role, call, s);
+      });
+      web.on = true;
+      const id = await startOn('forger');
+      for (const kind of ['research', 'business', 'authenticity']) {
+        expect((await atGate(id, 'review')).foundation.draft.kind).toBe(kind);
+        await act(id, 'approve').expect(200);
+      }
+      const design = await atGate(id, 'review');
+      expect(design.foundation.draft.kind).toBe('design');
+      expect(web.queries).toContain('right to left hotel check-in screen patterns');
+      const doc = design.foundation.draft.content as string;
+      expect(doc).toContain('[A real pattern](https://example.gov.jo/pdpl)');
+      expect(doc).not.toContain('invented.example');
+      expect(doc).toContain('## Sources');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('with web search off the Design agent is not offered a search tool', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      const id = await startOn('forger');
+      for (const kind of ['business', 'authenticity']) {
+        expect((await atGate(id, 'review')).foundation.draft.kind).toBe(kind);
+        await act(id, 'approve').expect(200);
+      }
+      await atGate(id, 'review');
+      expect([...mock.toolsOffered.design]).toEqual([]);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
     it('a small change skips the workflow, and a failing triage never blocks a run', async () => {
       const small = await toGate(); // happy triage: small
       expect((await get(small)).foundation).toMatchObject({ kinds: [], step: 'done' });

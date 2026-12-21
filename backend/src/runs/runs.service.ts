@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { INTERVIEW_PERSONA, PERSONA_WRITER, WEB_SEARCH, type WebSearch, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, PERSONA_WRITER, docNodeId, WEB_SEARCH, type WebSearch, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -154,6 +154,7 @@ export class RunsService {
         },
       })
       .returning();
+    await this.runGraph.syncProject(this.teamId, { id: project.id, name: project.name, repoUrl: project.repoUrl });
     await this.syncGraph(row!);
     this.pipeline.launchPlan(this.teamId, id); // the Architect runs in the background
     return { runId: id };
@@ -211,7 +212,7 @@ export class RunsService {
     });
     const row = await this.row(id);
     // shortcut: the approval and the stored document are two writes, not one transaction; an error here is logged and the next run sees the old document
-    if (approved) await this.docs.saveFoundation(this.teamId, row.projectId, approved.kind, approved.title, approved.content, approved.screens).catch((e: unknown) => this.logger.error(`Approved ${approved!.kind} document of ${id} not stored: ${e instanceof Error ? e.message : String(e)}`));
+    if (approved) await this.docs.saveFoundation(this.teamId, row.projectId, approved.kind, approved.title, approved.content, approved.screens).then((doc) => this.runGraph.linkRunDocument(this.teamId, id, docNodeId(row.projectId, doc.id))).catch((e: unknown) => this.logger.error(`Approved ${approved!.kind} document of ${id} not stored: ${e instanceof Error ? e.message : String(e)}`));
     if (approved?.kind === 'authenticity') await this.deriveProjectPersona(row.projectId, approved.content);
     this.pipeline.launchPlan(this.teamId, id);
     return detail;

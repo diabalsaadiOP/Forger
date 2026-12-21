@@ -6,6 +6,7 @@ import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withPro
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
+import { projects as projectsTable } from '../projects/projects.schema.js';
 import { runs } from '../runs/runs.schema.js';
 import type { FoundationState, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
 import { CONFIDENT, runResearch, runBusiness, runDesign, runInterview, runAuthenticity, runMockups, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
@@ -109,6 +110,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     // Tests build the real AppModule against live databases: never rewrite runs there.
     if (process.env.NODE_ENV === 'test') return;
     await this.recoverInterrupted().catch((e: unknown) => this.logger.warn(`Run recovery skipped: ${e instanceof Error ? e.message : String(e)}`));
+    // nodes written before the graph had relationships are connected once, in the background (idempotent: it only adds what is missing)
+    void this.relinkGraph();
   }
 
   /**
@@ -139,6 +142,11 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     // containers of dead owners (label-matched by the sandbox service; live ones are never touched)
     await this.sandbox.sweepOrphans().catch((e: unknown) => this.logger.warn(`Sandbox sweep skipped: ${e instanceof Error ? e.message : String(e)}`));
     return n;
+  }
+
+  private async relinkGraph(): Promise<void> {
+    const [a, b] = await Promise.all([this.db.selectDistinct({ teamId: runs.teamId }).from(runs).catch(() => []), this.db.selectDistinct({ teamId: projectsTable.teamId }).from(projectsTable).catch(() => [])]);
+    for (const teamId of new Set([...a, ...b].map((r) => r.teamId))) await this.graph.relink(teamId);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -287,6 +295,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       };
 
       if (!state) {
+        await this.graph.linkUsedDocuments(row.teamId, row); // the run reads the project's uploads and approved documents: link them in the graph
         const have = new Set(all.filter((d) => d.kind !== 'upload').map((d) => d.kind as FoundationKind));
         const firstRun = have.size === 0;
         let triage: Triage | null = null;
@@ -365,7 +374,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             draft = { title: found.title, content: found.content };
           } else if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
           else if (step === 'design') {
-            const doc = await this.withRetry(row, signal, () => runDesign(ctx, input));
+            const doc = await this.withRetry(row, signal, () => runDesign(ctx, input, this.search.available() ? this.search : undefined));
             draft = { ...doc };
             // the document is drawn as screens the founder can look at; a drawing that fails never blocks the review, sending the draft back tries again
             try {
