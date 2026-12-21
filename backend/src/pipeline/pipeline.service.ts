@@ -85,7 +85,7 @@ const SCREEN_MODEL = 'gemini-3-flash-preview';
 
 const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
-const PROVIDER_NAME = { google: 'Gemini', groq: 'Groq' } as const;
+const PROVIDER_NAME = { google: 'Gemini', groq: 'Groq', cloudflare: 'Cloudflare' } as const;
 /** A key the provider refuses (401), a plan that is missing (402) or a model the key may not use (403): waiting cannot help, another model or key can. */
 const refusedNotice = (label: string, modelId: string) =>
   `The ${label} agent could not run: ${PROVIDER_NAME[providerOf(modelId as ConnectedModelId)]} did not accept the key for ${modelId} (a missing subscription or no access to this model). Choose another model for this stage, then resume the run.`;

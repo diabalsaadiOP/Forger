@@ -10,17 +10,23 @@ export const CONNECTED_MODELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B · Groq',
   'openai/gpt-oss-20b': 'GPT-OSS 20B · Groq',
   'qwen/qwen3.8-27b': 'Qwen 3.8 27B · Groq',
+  // Cloudflare Workers AI (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID): the free-tier text models that answered a real call.
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast': 'Llama 3.3 70B · Cloudflare',
+  '@cf/meta/llama-4-scout-17b-16e-instruct': 'Llama 4 Scout 17B · Cloudflare',
+  '@cf/mistralai/mistral-small-3.1-24b-instruct': 'Mistral Small 3.1 24B · Cloudflare',
+  '@cf/qwen/qwen2.5-coder-32b-instruct': 'Qwen 2.5 Coder 32B · Cloudflare',
+  '@cf/openai/gpt-oss-120b': 'GPT-OSS 120B · Cloudflare',
 } as const;
 
 export type ConnectedModelId = keyof typeof CONNECTED_MODELS;
-export type ModelProvider = 'google' | 'groq';
+export type ModelProvider = 'google' | 'groq' | 'cloudflare';
 
 /** Which API serves a connected model. */
 export const providerOf = (id: ConnectedModelId): ModelProvider =>
-  id.startsWith('gemini') ? 'google' : 'groq';
+  id.startsWith('gemini') ? 'google' : id.startsWith('@cf/') ? 'cloudflare' : 'groq';
 
 /** The env key of each provider: its models are usable only when it is set. */
-export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', groq: 'GROQ_API_KEY' } as const;
+export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', groq: 'GROQ_API_KEY', cloudflare: 'CLOUDFLARE_API_TOKEN' } as const;
 
 /** The models of one provider, for registering its picker row. */
 export const modelsOf = (provider: ModelProvider): { id: string; label: string }[] =>

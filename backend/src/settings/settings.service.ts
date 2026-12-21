@@ -59,10 +59,11 @@ export class SettingsService implements SettingsReader, PersonaWriter, OnApplica
   async registerProviders(teamId: string): Promise<number> {
     const providers = [
       { provider: 'groq', name: 'Groq', detail: 'GPT-OSS, Qwen' },
+      { provider: 'cloudflare', name: 'Cloudflare Workers AI', detail: 'Llama, Mistral Small, Qwen Coder, GPT-OSS' },
     ] as const;
     let added = 0;
     for (const p of providers) {
-      if (!this.config.get(PROVIDER_KEY[p.provider], { infer: true })) continue;
+      if (!this.config.get(PROVIDER_KEY[p.provider], { infer: true }) || (p.provider === 'cloudflare' && !this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true }))) continue;
       const rows = await this.db
         .insert(settingsItems)
         .values({ id: `provider-${p.provider}`, teamId, projectId: null, kind: 'models', name: p.name, description: `Shared API key (${PROVIDER_KEY[p.provider]})`, detail: p.detail, config: { models: modelsOf(p.provider) } })

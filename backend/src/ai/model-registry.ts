@@ -1,5 +1,6 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LanguageModel } from 'ai';
@@ -18,6 +19,7 @@ export function aiCallOptions(signal?: AbortSignal) {
 export class ModelRegistry {
   private google?: ReturnType<typeof createGoogleGenerativeAI>;
   private groq?: ReturnType<typeof createGroq>;
+  private cloudflare?: ReturnType<typeof createOpenAICompatible>;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
 
@@ -36,7 +38,8 @@ export class ModelRegistry {
   /** Whether the API key of the model's provider is set. */
   configured(optionId: string): boolean {
     if (!isConnectedModel(optionId)) return false;
-    return Boolean(this.config.get(PROVIDER_KEY[providerOf(optionId)], { infer: true }));
+    const provider = providerOf(optionId);
+    return Boolean(this.config.get(PROVIDER_KEY[provider], { infer: true })) && (provider !== 'cloudflare' || Boolean(this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true })));
   }
 
   /** 400 for an unconnected option, 503 when the API key of its provider is missing. */
@@ -45,6 +48,11 @@ export class ModelRegistry {
     const provider = providerOf(optionId as ConnectedModelId);
     const apiKey = this.config.get(PROVIDER_KEY[provider], { infer: true });
     if (!apiKey) throw new ServiceUnavailableException(`The ${provider} models are not configured: set ${PROVIDER_KEY[provider]} in backend/.env.`);
+    if (provider === 'cloudflare') {
+      const account = this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true });
+      if (!account) throw new ServiceUnavailableException('The cloudflare models are not configured: set CLOUDFLARE_ACCOUNT_ID in backend/.env.');
+      return (this.cloudflare ??= createOpenAICompatible({ name: 'cloudflare', apiKey, baseURL: `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1` }))(optionId);
+    }
     if (provider === 'groq') return (this.groq ??= createGroq({ apiKey }))(optionId);
     return (this.google ??= createGoogleGenerativeAI({ apiKey }))(optionId);
   }
