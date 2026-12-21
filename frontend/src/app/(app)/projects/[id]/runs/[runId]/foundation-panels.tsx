@@ -141,6 +141,11 @@ export function ReviewPanel({ draft, projectId, runId }: { draft: FoundationDraf
             The screens could not be drawn this time. Send the draft back to try again.
           </p>
         )}
+        {draft.kind === "design" && draft.skills && draft.skills.length > 0 && (
+          <p className="m-0 text-[12.5px] text-muted">
+            Guided by the design skills: <span className="font-mono text-text3">{draft.skills.join(", ")}</span>. Switch them on or off in Settings, Skills.
+          </p>
+        )}
         {draft.screens && draft.screens.length > 0 && <DesignScreens screens={draft.screens} />}
         {draft.screens && draft.screens.length > 0 ? (
           <details className="group rounded-[9px] border border-border">

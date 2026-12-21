@@ -165,3 +165,10 @@ export interface LocalRepos {
   /** The absolute folder of a local project, or null for a GitHub project (or a value that is not a valid local repo). */
   pathOf(repoUrl: string): string | null;
 }
+
+/** Design guidance from the bundled design skills (enabled in the project's Skills tab), for the Design agents. Provided by the Skills module. */
+export const SKILL_GUIDANCE = Symbol('SKILL_GUIDANCE');
+export interface SkillGuidance {
+  /** `forScreens`: only the skills that apply to drawing screens through the fixed component kit. Never throws: empty text when there is none. */
+  designGuidance(teamId: string, projectId: string, forScreens: boolean): Promise<{ text: string; names: string[] }>;
+}

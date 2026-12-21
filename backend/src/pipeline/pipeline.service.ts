@@ -4,13 +4,15 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, LOCAL_REPOS, type LocalRepos, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
+import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, LOCAL_REPOS, SKILL_GUIDANCE, type SkillGuidance, type LocalRepos, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { projects as projectsTable } from '../projects/projects.schema.js';
 import { runs } from '../runs/runs.schema.js';
 import type { FoundationState, RunArtifacts, RunPlan, RunResult } from '../runs/runs.types.js';
 import { CONFIDENT, runResearch, runBusiness, runDesign, runInterview, runAuthenticity, runMockups, runTriage, type FoundationInput, type Triage } from './foundation-agents.js';
 import { INTERVIEW_LABEL, KIND_LABEL, MAX_FOLLOW_UPS, MAX_INTERVIEW_ROUNDS, chooseKinds, foundationStages, foundationText, markStage, nextStep, stageText } from './foundation-flow.js';
+import { type DesignTokens } from './design-kit.js';
+import { type Mockup } from './mockup-html.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
 import { graphSearchTool, runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
 import { HostGit } from '../sandbox/host-git.js';
@@ -75,6 +77,11 @@ type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token
 // validated slug), never from a request; every other project keeps the https-only git.
 const localGit = new HostGit({ allowLocalRepos: true });
 
+/** One short wait at most (and none when the provider asks for more): see drawScreens. */
+const SCREEN_RETRY: RetryPolicy = { scheduleMs: [4_000], maxTotalWaitMs: 15_000 };
+/** The model that draws the design screens (see screenCtx). */
+const SCREEN_MODEL = 'gemini-3-flash-preview';
+
 const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
 const unavailableNotice = (label: string, e: ProviderUnavailableError) =>
@@ -108,6 +115,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Inject(WEB_SEARCH) private readonly search: WebSearch,
     @Inject(LOCAL_REPOS) private readonly localRepos: LocalRepos,
+    @Optional() @Inject(SKILL_GUIDANCE) private readonly skills?: SkillGuidance,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
@@ -366,7 +374,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             return null;
           }
 
-          let draft: { title: string; content: string; gate?: import('../runs/runs.types.js').AuthGate; screens?: import('../runs/runs.types.js').Mockup[]; screensFailed?: boolean };
+          let draft: { title: string; content: string; gate?: import('../runs/runs.types.js').AuthGate; screens?: import('../runs/runs.types.js').Mockup[]; screensFailed?: boolean; skills?: string[] };
           if (step === 'research') {
             if (!this.search.available()) {
               // the key was removed while the run waited: skip the step, visibly
@@ -379,11 +387,13 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
             draft = { title: found.title, content: found.content };
           } else if (step === 'business') draft = await this.withRetry(row, signal, () => runBusiness(ctx, input));
           else if (step === 'design') {
-            const doc = await this.withRetry(row, signal, () => runDesign(ctx, input, this.search.available() ? this.search : undefined));
-            draft = { ...doc };
+            // the design skills the team enabled (Skills tab) guide the document and the screens: bounded guidance, best effort
+            const [forDoc, forScreens] = await Promise.all([this.skills?.designGuidance(row.teamId, row.projectId, false), this.skills?.designGuidance(row.teamId, row.projectId, true)]);
+            const doc = await this.withRetry(row, signal, () => runDesign(ctx, { ...input, ...(forDoc?.text ? { skills: forDoc.text } : {}) }, this.search.available() ? this.search : undefined));
+            draft = { title: doc.title, content: doc.content, ...(forDoc?.names.length ? { skills: forDoc.names } : {}) };
             // the document is drawn as screens the founder can look at; a drawing that fails never blocks the review, sending the draft back tries again
             try {
-              const screens = await this.withRetry(row, signal, () => runMockups(ctx, { ...input, designDoc: doc.content }));
+              const screens = await this.drawScreens(row, signal, ctx, { ...input, designDoc: doc.content, ...(forScreens?.text ? { skills: forScreens.text } : {}) }, doc.tokens);
               if (screens.length) draft.screens = screens;
               else draft.screensFailed = true;
             } catch (error) {
@@ -496,6 +506,35 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** A short-lived read-only session (no install, no network) so the plan is grounded in the real repo; undefined means plan from the graph only. */
+  /**
+   * Drawing screens is the hardest thing the foundation agents do, so it uses the strongest model that is connected (Gemini 3 Flash) whatever
+   * the run's own models are; if that model is not available the run's Architect model draws them.
+   */
+  /**
+   * Draws the screens with the strong model on a SHORT retry budget: that model's quota on a free key is tight, and a 5 minute wait per rate
+   * limit would make the whole run crawl. If it is rate limited or unavailable, the run's own model draws them (with the normal patient retry).
+   */
+  private async drawScreens(row: RunRow, signal: AbortSignal, ctx: AgentCtx, input: FoundationInput, tokens: DesignTokens): Promise<Mockup[]> {
+    const strong = this.screenCtx(row, signal, ctx);
+    if (strong === ctx) return this.withRetry(row, signal, () => runMockups(ctx, input, tokens));
+    try {
+      return await this.withRetry(row, signal, () => runMockups(strong, input, tokens), SCREEN_RETRY);
+    } catch (error) {
+      if (!(error instanceof ProviderUnavailableError) || signal.aborted) throw error;
+      this.logger.warn(`${SCREEN_MODEL} is rate limited or busy for ${row.id}; the screens are drawn by the run's own model instead`);
+      return this.withRetry(row, signal, () => runMockups(ctx, input, tokens));
+    }
+  }
+
+  private screenCtx(row: RunRow, signal: AbortSignal, fallback: AgentCtx): AgentCtx {
+    try {
+      const model = this.models.languageModel(SCREEN_MODEL);
+      return { model, signal, onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: 'foundation', model: SCREEN_MODEL, ...u }) };
+    } catch {
+      return fallback;
+    }
+  }
+
   /** Where a project's code is: its local folder (and the git that may read it), or its GitHub repository. */
   private repoTarget(repoUrl: string): { repoUrl: string; local: boolean; git?: HostGit } {
     const path = this.localRepos.pathOf(repoUrl);
@@ -963,11 +1002,11 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
    * run's notice. The call restarts from its beginning: a Dev call keeps the workspace, but its earlier tool steps are repeated.
    * shortcut: restarts the whole agent call instead of resuming mid-loop; upgrade if long Dev loops are often cut by overloads.
    */
-  private withRetry<T>(row: RunRow, signal: AbortSignal, call: () => Promise<T>): Promise<T> {
-    return withProviderRetry(call, this.retryPolicy, {
+  private withRetry<T>(row: RunRow, signal: AbortSignal, call: () => Promise<T>, policy: RetryPolicy = this.retryPolicy): Promise<T> {
+    return withProviderRetry(call, policy, {
       signal,
       onWait: async ({ retry, waitMs }) => {
-        const total = this.retryPolicy.scheduleMs.length;
+        const total = policy.scheduleMs.length;
         await this.cas(row, { notice: `Gemini is busy. Waiting ${Math.max(1, Math.round(waitMs / 1000))} s before trying again (retry ${retry} of ${total}).` });
       },
       onRecovered: async () => {

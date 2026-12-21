@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { MockupScreen } from "@/lib/api/types";
-import { IFRAME_HEIGHT, mockupDocument, screenWidthStyle, type ScreenWidth } from "@/lib/mockup";
+import { frameSize, mockupDocument, type ScreenWidth } from "@/lib/mockup";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -14,6 +14,18 @@ export function DesignScreens({ screens }: { screens: MockupScreen[] }) {
   const [index, setIndex] = useState(0);
   const [width, setWidth] = useState<ScreenWidth>("desktop");
   const id = useId();
+  const holder = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState(0);
+  // the desktop frame is shrunk to the width of its column (a resize observer: the column changes with the window and the side panels)
+  useEffect(() => {
+    const el = holder.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setAvailable(el.clientWidth));
+    observer.observe(el);
+    setAvailable(el.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+  const size = frameSize(width, available - 2);
   const current = screens[Math.min(index, screens.length - 1)];
   if (!current) return null;
   const btn = (on: boolean) => `h-8 rounded-md border px-3 text-[13px] ${on ? "border-accent bg-accent/10 font-semibold text-text" : "border-border2 text-text3"} ${focus}`;
@@ -36,18 +48,23 @@ export function DesignScreens({ screens }: { screens: MockupScreen[] }) {
           ))}
         </div>
       </div>
-      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${index}`} className="flex justify-center overflow-x-auto rounded-md border border-border bg-panel">
-        <iframe
-          key={`${index}`}
-          sandbox=""
-          srcDoc={mockupDocument(current.html)}
-          title={`Design screen: ${current.name}`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          style={{ width: screenWidthStyle(width), height: IFRAME_HEIGHT, maxWidth: "100%" }}
-          className="border-0 bg-white"
-        />
+      <div ref={holder} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${index}`} className="flex justify-center overflow-hidden rounded-md border border-border bg-panel">
+        <div style={{ width: size.boxWidth, height: size.boxHeight }} className="relative shrink-0 overflow-hidden">
+          <iframe
+            key={`${index}`}
+            sandbox=""
+            srcDoc={mockupDocument(current.html)}
+            title={`Design screen: ${current.name}`}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            style={{ width: size.width, height: size.height, transform: `scale(${size.scale})`, transformOrigin: "top left", position: "absolute", insetInlineStart: 0, top: 0 }}
+            className="border-0 bg-white"
+          />
+        </div>
       </div>
+      <p className="m-0 text-[12.5px] text-muted">
+        Shown at {width === "phone" ? "390 px wide" : "1280 px wide, shrunk to fit"}. {screens.length > 1 ? "Use the tabs to look at each screen." : ""} Nothing on a screen is clickable: it is a picture of the design.
+      </p>
     </section>
   );
 }

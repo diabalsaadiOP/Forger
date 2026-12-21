@@ -107,7 +107,7 @@ export type AuthGate = {
   failing: { id: number; name: string; score: number }[]; // weakest first
   dimensions: { id: number; name: string; lens: string; score: number; summary: string }[];
 };
-export type FoundationDraft = { kind: FoundationKind; title: string; content: string /* markdown */; gate?: AuthGate /* authenticity only */; screens?: MockupScreen[]; screensFailed?: boolean /* design only */ };
+export type FoundationDraft = { kind: FoundationKind; title: string; content: string /* markdown */; gate?: AuthGate /* authenticity only */; screens?: MockupScreen[]; screensFailed?: boolean /* design only */; skills?: string[] /* design only: the bundled design skills that guided it */ };
 /** The workflow before the Architect: Interview, then Business, Authenticity and Design, each ending at a founder gate. Absent on older runs. */
 export type FoundationState = {
   kinds: FoundationKind[]; // what this run (re)writes; empty: nothing needed

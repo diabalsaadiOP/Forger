@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOCKUP_CSP, mockupDocument, screenCountLabel, screenWidthStyle } from "./mockup";
+import { MOCKUP_CSP, fitScale, frameSize, mockupDocument, screenCountLabel } from "./mockup";
 
 const meta = `<meta http-equiv="Content-Security-Policy" content="${MOCKUP_CSP}">`;
 
@@ -25,12 +25,25 @@ describe("mockupDocument", () => {
 });
 
 describe("screen helpers", () => {
-  it("width and count labels", () => {
-    expect(screenWidthStyle("desktop")).toBe("100%");
-    expect(screenWidthStyle("phone")).toBe("390px");
+  it("count labels", () => {
     expect(screenCountLabel(3)).toBe("3 screens");
     expect(screenCountLabel(1)).toBe("1 screen");
     expect(screenCountLabel(0)).toBe("");
     expect(screenCountLabel(undefined)).toBe("");
+  });
+});
+
+describe("fitScale and frameSize", () => {
+  it("shrinks the 1280 px desktop frame to the column, never enlarges it, and survives a missing width", () => {
+    expect(fitScale(640)).toBe(0.5);
+    expect(fitScale(1280)).toBe(1);
+    expect(fitScale(2000)).toBe(1);
+    expect(fitScale(0)).toBe(1);
+    expect(fitScale(-5)).toBe(1);
+    expect(fitScale(Number.NaN)).toBe(1);
+  });
+  it("gives the on-screen box of the scaled frame, and a phone is never scaled", () => {
+    expect(frameSize("desktop", 640)).toEqual({ width: 1280, height: 860, scale: 0.5, boxWidth: 640, boxHeight: 430 });
+    expect(frameSize("phone", 300)).toEqual({ width: 390, height: 780, scale: 1, boxWidth: 390, boxHeight: 780 });
   });
 });

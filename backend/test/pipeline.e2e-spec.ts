@@ -7,9 +7,11 @@ import { Pool } from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { APICallError } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
 import { ModelRegistry } from '../src/ai/model-registry.js';
 import { PROVIDER_RETRY, type RetryPolicy } from '../src/ai/provider-retry.js';
 import { WEB_SEARCH, type WebHit } from '../src/contracts/services.js';
+import { SkillLibrary } from '../src/skills/skill-library.service.js';
 import { AppModule } from '../src/app.module.js';
 import { SETTINGS_READER, type RoleSetup, type SettingsReader } from '../src/contracts/services.js';
 import { Neo4jService } from '../src/graph/neo4j.service.js';
@@ -27,7 +29,7 @@ import { CurrentTeam } from '../src/session/current-team.js';
 import { seedFoundation } from './foundation-fixtures.js';
 import { createTestDatabase, createTestGraph, loadTestEnv, type TestDatabase, type TestGraph } from './db-test-utils.js';
 import { FakeSandboxService } from './fake-sandbox.js';
-import { authenticityDraft, happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
+import { authenticityDraft, goodScreen, happy, patch, plan, qaFail, qaPass, reviewChanges, scriptedModel, waitOrAbort, type Role, type Script } from './scripted-model.js';
 
 // The real AppModule on a throwaway schema, ModelRegistry returning a scripted mock model: no Google calls.
 const flash = 'gemini-3.5-flash-lite';
@@ -55,6 +57,13 @@ describe('Agent pipeline (e2e, scripted model)', () => {
   let graphDown = false;
   let script: Script = happy;
   const mock = scriptedModel(() => script);
+  const modelsAsked: string[] = []; // every model id the pipeline asked the registry for
+  let strongModelLimited = false; // when set, the strong screen model answers 429 with a 5 minute retry hint (a free-tier rate limit)
+  const limitedModel = new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw new APICallError({ message: 'rate limited', url: 'https://x', requestBodyValues: {}, statusCode: 429, isRetryable: false, responseBody: JSON.stringify({ error: { details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '300s' }] } }) });
+    },
+  });
   // the web search the Researcher uses: off by default, a test turns it on
   const web = { on: false, hits: [{ title: 'Personal Data Protection Law', url: 'https://example.gov.jo/pdpl', snippet: 'Law no. 24 of 2023.' }] as WebHit[], queries: [] as string[] };
   const webSearch = { available: () => web.on, search: async (q: string) => (web.queries.push(q), web.hits) };
@@ -83,6 +92,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     script = next;
     web.on = false;
     web.queries.length = 0;
+    strongModelLimited = false;
     for (const k of Object.keys(mock.calls) as Role[]) mock.calls[k] = 0;
     mock.prompts.length = 0;
     for (const k of Object.keys(mock.toolsOffered) as Role[]) mock.toolsOffered[k].clear();
@@ -106,7 +116,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ModelRegistry)
-      .useValue(Object.assign(new ModelRegistry({ get: () => 'k' } as never), { languageModel: () => mock.model }))
+      .useValue(Object.assign(new ModelRegistry({ get: () => 'k' } as never), { languageModel: (id: string) => (modelsAsked.push(id), strongModelLimited && id === 'gemini-3-flash-preview' ? limitedModel : mock.model) }))
       .overrideProvider(PROVIDER_RETRY)
       .useValue(retry)
       .overrideProvider(WEB_SEARCH)
@@ -271,7 +281,10 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       const design = await atGate(id, 'review');
       expect(design.foundation.draft.kind).toBe('design');
       expect(design.foundation.draft.screens.map((x: { name: string }) => x.name)).toEqual(['Check-in', 'Rooms']); // the design is drawn as screens the founder can look at
-      expect(design.foundation.draft.screens[0].html).toContain('<h1>Check-in</h1>');
+      const first = design.foundation.draft.screens[0].html as string;
+      expect(first).toMatch(/^<!doctype html><html lang="en" dir="ltr">/); // a complete document, styled by the kit from the design tokens
+      expect(first).toContain('--primary:#0b6e4f');
+      expect(first).toContain('<h1 class="h1">Screen 1</h1>');
       await act(id, 'approve').expect(200);
 
       const plan = await waitFor(id, 'waiting'); // now the usual Architect plan and approval gate
@@ -287,7 +300,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       const done = await waitFor(id, 'done');
       expect(done.result).toBeTruthy();
       expect(mock.prompts.filter((p) => p.includes('<project_foundation>')).length).toBeGreaterThanOrEqual(4); // Architect, Dev, QA and Review all got it
-      expect(mock.calls).toMatchObject({ triage: 0, interview: 2, business: 1, authenticity: 1, design: 1, mockups: 1 }); // the interview asked again after the answers, then was sure
+      expect(mock.calls).toMatchObject({ triage: 0, interview: 2, business: 1, authenticity: 1, design: 1, screenplan: 1, screen: 2 }); // the interview asked again after the answers, then was sure
     });
 
     it('sending a draft back with a reason makes the same agent write it again, seeing the old draft and the reason', async () => {
@@ -592,10 +605,142 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
     });
 
+    it('a thin screen is drawn again with the reasons, a screen that stays too thin is dropped, and the good ones are kept', async () => {
+      const thin = { html: '<div><p>Hello</p></div>' };
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'screen') return call === 1 ? thin : goodScreen(`Retried ${call}`); // the first drawing is thin; its retry (and every later screen) is good
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      for (const kind of ['business', 'authenticity']) {
+        await atGate(id, 'review');
+        await act(id, 'approve').expect(200);
+        expect(kind).toBeTruthy();
+      }
+      const design = await atGate(id, 'review');
+      expect(design.foundation.draft.screens).toHaveLength(2);
+      expect(mock.calls.screen).toBe(3); // screen 1 twice, screen 2 once
+      expect(mock.prompts.filter((p) => p.includes('was refused') && p.includes('too thin'))).toHaveLength(1); // the retry was told why
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('when every screen stays too thin the design still goes to review, flagged, and nothing thin is shown', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'screen') return { html: '<div><p>Hello</p></div>' };
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      for (let n = 0; n < 2; n++) {
+        await atGate(id, 'review');
+        await act(id, 'approve').expect(200);
+      }
+      const design = await atGate(id, 'review');
+      expect(design.foundation.draft).toMatchObject({ kind: 'design', screensFailed: true });
+      expect(design.foundation.draft).not.toHaveProperty('screens');
+      expect(mock.calls.screen).toBe(4); // each of the 2 planned screens was drawn twice
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('the design tokens are validated before they style anything: unreadable colors are corrected in the screens', async () => {
+      reset((role, call, s) => {
+        if (role === 'interview') return { confidence: 99, questions: [] };
+        if (role === 'design') return { title: 'Design', markdown: '# Design\n\n## 1 Screen list\n- Check-in\n\n## 3 Style guide\nPale.\n', tokens: { direction: 'rtl', lang: 'ar', colors: { bg: '#ffffff', surface: '#ffffff', text: '#cccccc', muted: '#dddddd', primary: '#ffeb3b', onPrimary: '#ffffff' } } };
+        return happy(role, call, s);
+      });
+      const id = await startOn('forger');
+      for (let n = 0; n < 2; n++) {
+        await atGate(id, 'review');
+        await act(id, 'approve').expect(200);
+      }
+      const html = (await atGate(id, 'review')).foundation.draft.screens[0].html as string;
+      expect(html).toContain('<html lang="ar" dir="rtl">');
+      expect(html).not.toContain('--text:#cccccc'); // pale text on white was darkened
+      expect(html).not.toContain('--muted:#dddddd');
+      expect(html).not.toContain('--on-primary:#ffffff'); // white on yellow was replaced
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('when the strong screen model is rate limited the screens are drawn by the run\'s own model at once, without waiting minutes', async () => {
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      strongModelLimited = true;
+      const started = Date.now();
+      const id = await startOn('forger');
+      for (let n = 0; n < 2; n++) {
+        await atGate(id, 'review');
+        await act(id, 'approve').expect(200);
+      }
+      const design = await atGate(id, 'review');
+      expect(design.foundation.draft.screens).toHaveLength(2); // drawn anyway, by the fallback
+      expect(design.foundation.draft).not.toHaveProperty('screensFailed');
+      expect(Date.now() - started).toBeLessThan(15_000); // no 300 s wait
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('the screens are drawn by the strongest connected model, whatever the run chose', async () => {
+      modelsAsked.length = 0;
+      reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+      const id = await startOn('forger');
+      for (let n = 0; n < 2; n++) {
+        await atGate(id, 'review');
+        await act(id, 'approve').expect(200);
+      }
+      await atGate(id, 'review');
+      expect(modelsAsked).toContain('gemini-3-flash-preview');
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('the Design agents are guided by the bundled design skills the team enabled, and switching one off in the Skills tab stops it', async () => {
+      await app.get(SkillLibrary).register(g.teamId); // what the backend does at startup (skipped under test)
+      const skills = (await http().get('/api/projects/forger/settings/skills').expect(200)).body as { id: string; name: string; enabled?: boolean; detail?: string }[];
+      expect(skills.find((x) => x.name === 'refactoring-ui')).toMatchObject({ id: 'skill-refactoring-ui', enabled: true, detail: 'Design' });
+      expect(skills.find((x) => x.name === 'apple-design-system')).toMatchObject({ enabled: false }); // style specific: off until chosen
+
+      const toDesign = async () => {
+        reset((role, call, s) => (role === 'interview' ? { confidence: 99, questions: [] } : happy(role, call, s)));
+        const id = await startOn('forger');
+        for (let n = 0; n < 2; n++) {
+          await atGate(id, 'review');
+          await act(id, 'approve').expect(200);
+        }
+        const design = await atGate(id, 'review');
+        await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+        await pipeline.whenIdle();
+        return design;
+      };
+      const roleOf = (p: string) => (p.includes('Role: Design.') ? 'design' : p.includes('Role: Screen planner.') ? 'plan' : p.includes('Role: Screen.') ? 'screen' : '');
+
+      const on = await toDesign();
+      const prompts = mock.prompts.filter((p) => roleOf(p));
+      const designPrompt = prompts.find((p) => roleOf(p) === 'design')!;
+      const screenPrompt = prompts.find((p) => roleOf(p) === 'screen')!;
+      expect(designPrompt).toContain('<design_skills>');
+      expect(designPrompt).toContain('### refactoring-ui');
+      expect(designPrompt).toContain('### web-typography');
+      expect(designPrompt).not.toContain('### apple-design-system');
+      expect(designPrompt).not.toContain('### brand-guidelines'); // a generic template: off by default
+      expect(screenPrompt).toContain('### refactoring-ui'); // the screens get the ones that apply to the component kit
+      expect(screenPrompt).not.toContain('### web-typography');
+      expect(on.foundation.draft.skills).toEqual(expect.arrayContaining(['refactoring-ui', 'web-typography', 'frontend-design']));
+
+      // the user switches two of them off in the Skills tab
+      for (const name of ['refactoring-ui', 'web-typography']) await http().post(`/api/projects/forger/skills/skill-${name}`).send({ enabled: false }).expect(200);
+      mock.prompts.length = 0;
+      await db.delete(projectDocs).where(and(eq(projectDocs.teamId, g.teamId), eq(projectDocs.projectId, 'forger'))); // the first run approved two documents: start the workflow again
+      const off = await toDesign();
+      const designOff = mock.prompts.find((p) => roleOf(p) === 'design')!;
+      expect(designOff).toContain('### ux-heuristics'); // the others still guide it
+      expect(designOff).not.toContain('### refactoring-ui');
+      expect(designOff).not.toContain('### web-typography');
+      expect(off.foundation.draft.skills).not.toContain('refactoring-ui');
+      for (const name of ['refactoring-ui', 'web-typography']) await http().post(`/api/projects/forger/skills/skill-${name}`).send({ enabled: true }).expect(200);
+    });
+
     it('screens drawn with scripts, handlers or external loads are made inert before anyone sees them', async () => {
       reset((role, call, s) => {
         if (role === 'interview') return { confidence: 99, questions: [] };
-        if (role === 'mockups') return { screens: [{ name: 'Evil', html: '<h1 onclick="x()">Check-in</h1><script>fetch("https://evil.example")</script><img src="https://evil.example/p.png"><a href="javascript:alert(1)">go on</a>' }] };
+        if (role === 'screen') return goodScreen('Check-in', '<h2 class="h2" onclick="x()">More</h2><script>fetch("https://evil.example")</script><img src="https://evil.example/p.png"><a href="javascript:alert(1)">go on</a>');
         return happy(role, call, s);
       });
       const id = await startOn('forger');
@@ -614,7 +759,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       let drawn = 0;
       reset((role, call, s) => {
         if (role === 'interview') return { confidence: 99, questions: [] };
-        if (role === 'mockups' && ++drawn === 1) throw new Error('unusable answer');
+        if (role === 'screenplan' && ++drawn === 1) throw new Error('unusable answer');
         return happy(role, call, s);
       });
       const id = await startOn('forger');

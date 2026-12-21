@@ -88,6 +88,8 @@ export type FoundationDraft = {
   content: string;
   /** Design only: the screens, drawn from the approved style guide, for the founder to look at before approving. */
   screens?: Mockup[];
+  /** Design only: the bundled design skills that guided this draft. */
+  skills?: string[];
   /** Design only: the screens could not be drawn this time; sending the draft back tries again. */
   screensFailed?: boolean;
   /** Authenticity only: the pass rules, computed by the pipeline from the scores (not from the model's words). */
