@@ -169,7 +169,7 @@ export type ToolCall = { name: string; input: string; result: string };
 // shortcut: "web" is reserved for web research, which is not built yet
 export type ChatSource = {
   n: number;
-  kind: "run" | "decision" | "artifact" | "project" | "web";
+  kind: "run" | "decision" | "artifact" | "project" | "web" | "conversation";
   id: string;
   title: string;
   summary?: string;

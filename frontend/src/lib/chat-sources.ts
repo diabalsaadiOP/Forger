@@ -3,17 +3,21 @@ import type { ChatSource } from "./api/types";
 // Everything here treats its input as untrusted: the sources come from a server that read graph content, and a link is only ever an
 // internal path. The UI renders only what these functions return.
 
-const KINDS = ["run", "decision", "artifact", "project", "web"] as const;
+const KINDS = ["run", "decision", "artifact", "project", "web", "conversation"] as const;
 const TITLE_MAX = 200;
 const SUMMARY_MAX = 400;
 const MAX_SOURCES = 40;
 
 // An internal path: "/", or one or more segments of letters, digits and . _ ~ : - or %XX. No scheme, no "//", no "." or ".." segment, no query or hash.
 const SEGMENT = /^(?:[A-Za-z0-9_~:-]|\.(?!\.?$)|%[0-9A-Fa-f]{2})+$/;
+// The one query the server ever sends: opening an earlier chat (`/chat?thread=<id>`). Nothing else may follow the path.
+const THREAD_QUERY = /^thread=[A-Za-z0-9_-]{1,100}$/;
 export function safeHref(href: unknown): string | undefined {
   if (typeof href !== "string" || href.length > 300 || !href.startsWith("/")) return undefined;
-  if (href === "/") return href;
-  const segments = href.slice(1).split("/");
+  const [path = "", query, ...extra] = href.split("?");
+  if (extra.length || (query !== undefined && !THREAD_QUERY.test(query))) return undefined;
+  if (path === "/") return query === undefined ? href : undefined;
+  const segments = path.slice(1).split("/");
   return segments.every((s) => SEGMENT.test(s)) ? href : undefined;
 }
 
@@ -109,6 +113,6 @@ export function parseCitations(text: string, valid: Iterable<number>): Segment[]
   return out;
 }
 
-export const KIND_LABEL: Record<SourceView["kind"], string> = { run: "Run", decision: "Decision", artifact: "Artifact", project: "Project", web: "Web", legacy: "Source" };
+export const KIND_LABEL: Record<SourceView["kind"], string> = { run: "Run", decision: "Decision", artifact: "Artifact", project: "Project", web: "Web", conversation: "Chat", legacy: "Source" };
 // Decorative glyphs; the word next to them carries the meaning.
-export const KIND_ICON: Record<SourceView["kind"], string> = { run: "▶", decision: "◆", artifact: "▤", project: "▣", web: "◍", legacy: "•" };
+export const KIND_ICON: Record<SourceView["kind"], string> = { run: "▶", decision: "◆", artifact: "▤", project: "▣", web: "◍", conversation: "✎", legacy: "•" };

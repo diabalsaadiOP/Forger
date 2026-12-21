@@ -367,6 +367,32 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
     await http().post(`/api/chat/messages/${done.id}/save`).send({}).expect(400);
   });
 
+  it('a chat is saved in the graph too: a Conversation in its project, linked to what its answers cited, and found later only when useful', async () => {
+    const read = (cypher: string, params: Record<string, unknown> = {}) => g.graph.read<Record<string, unknown>>(g.teamId, cypher, params);
+    const t1 = 'what did we decide about the quokka session timeout?'; // (earlier tests in this file leave their own Conversation nodes in this graph)
+    // a chat with a cited answer is useful
+    queue = [call('graph_search', { query: 'idle timeout' }), answer('Sessions end after 30 idle minutes [2], the quokka rule. A run added it [1].')];
+    await post({ modelId: FLASH, text: t1 }).expect(200);
+    const useful = await read('MATCH (c:Conversation {teamId: $teamId, title: $t}) RETURN c.id AS id, c.useful AS useful, c.title AS title, c.summary AS summary', { t: t1 });
+    expect(useful).toHaveLength(1);
+    expect(useful[0]).toMatchObject({ useful: true, title: t1 });
+    expect(String(useful[0]!.summary)).toContain('Sessions end after 30 idle minutes');
+    const cited = await read('MATCH (:Conversation {teamId: $teamId, title: $t})-[:CITED]->(n) RETURN n.id AS id ORDER BY id', { t: t1 });
+    expect(cited.map((r) => r.id)).toEqual(['dec-1', 'run-1']);
+
+    // a chat nobody cited anything in is stored but not useful
+    queue = [answer('I have no idea about quokka.')];
+    await post({ modelId: FLASH, text: 'tell me about the quokka timeout', newConversation: true }).expect(200);
+    expect((await read('MATCH (c:Conversation {teamId: $teamId, title: $t}) RETURN c.useful AS useful', { t: 'tell me about the quokka timeout' })).map((r) => r.useful)).toEqual([false]);
+
+    // a later chat finds the useful one (with a link back to it), and never the other
+    queue = [call('graph_search', { query: 'quokka' }), answer('An earlier chat covered it [1].')];
+    const done = parseSse(((await post({ modelId: FLASH, text: 'anything on quokka timeouts?', newConversation: true }).expect(200)).body as string)).at(-1)!.data;
+    const chat = done.sources.find((x: { kind: string }) => x.kind === 'conversation');
+    expect(chat).toMatchObject({ kind: 'conversation', title: t1, href: `/chat?thread=${String(useful[0]!.id)}` });
+    expect(done.sources.map((x: { title: string }) => x.title)).not.toContain('tell me about the quokka timeout'); // stored, but not useful: never a source
+  });
+
   it('a client that disconnects mid-stream keeps the user message and writes no assistant message', async () => {
     queue = [slowAnswer(60)];
     await app.listen(0);

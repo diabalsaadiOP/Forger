@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, type OnApplicationBootstrap, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
@@ -18,6 +18,7 @@ import {
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
 import type { Database } from '../database/database.js';
+import { Neo4jService } from '../graph/neo4j.service.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { conversations, messages } from './chat.schema.js';
 import type { SendMessage } from './chat.schemas.js';
@@ -48,6 +49,22 @@ export type ThreadSummary = { id: string; title: string; updatedAt: string; mess
 
 export type PreparedSend = { teamId: string; projectId: string; body: SendMessage; speaker: string; project: ReplyProject };
 
+// A chat is saved in Postgres (conversations and messages) and, so later chats and agents can learn from it, in the knowledge graph: a
+// Conversation node in its project, linked to what its answers cited. Only a chat with a cited answer is `useful` and found by searches.
+const UPSERT_CHAT = `
+MERGE (x:Conversation {id: $id, teamId: $teamId})
+SET x.projectId = $projectId, x.runId = '', x.title = $title, x.summary = $summary, x.kind = 'chat', x.useful = $useful, x.web = $web, x.updatedAt = timestamp()
+WITH x
+FOREACH (pid IN CASE WHEN $projectId = '' THEN [] ELSE [$projectId] END |
+  MERGE (q:Project {id: pid, teamId: $teamId}) ON CREATE SET q.projectId = pid, q.kind = 'project', q.title = pid
+  MERGE (x)-[:IN_PROJECT]->(q))`;
+const LINK_CITED = `
+MATCH (x:Conversation {id: $id, teamId: $teamId})
+UNWIND $ids AS sid
+MATCH (n {id: sid, teamId: $teamId}) WHERE n:Run OR n:Decision OR n:Artifact
+MERGE (x)-[:CITED]->(n)`;
+const GRAPH_TIMEOUT_MS = 3_000;
+
 const stripPrefix = (label: string) => label.replace(/^\d · /, '');
 type MessageRow = typeof messages.$inferSelect;
 
@@ -63,7 +80,9 @@ function toMessage(row: MessageRow): ChatMessage {
 }
 
 @Injectable()
-export class ChatService {
+export class ChatService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(ChatService.name);
+
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly currentTeam: CurrentTeam,
@@ -73,6 +92,7 @@ export class ChatService {
     private readonly models: ModelRegistry,
     @Optional() @Inject(PROJECT_DOCS) private readonly docs?: ProjectDocs,
     @Optional() @Inject(WEB_SEARCH) private readonly web?: WebSearch,
+    @Optional() private readonly graph?: Neo4jService,
   ) {}
 
   get teamId() {
@@ -211,7 +231,49 @@ export class ChatService {
       });
       await tx.update(conversations).set({ updatedAt: new Date() }).where(and(eq(conversations.teamId, teamId), eq(conversations.id, conversationId)));
     });
+    await this.syncConversationGraph(teamId, projectId, conversationId);
     yield { event: 'done', data: message };
+  }
+
+  /** Chats written before they reached the graph are added once at startup (best effort, in the background). */
+  onApplicationBootstrap(): void {
+    if (process.env.NODE_ENV === 'test' || !this.graph) return;
+    void (async () => {
+      const rows = await this.db.select({ id: conversations.id, teamId: conversations.teamId, projectId: conversations.projectId }).from(conversations).orderBy(desc(conversations.updatedAt)).limit(200);
+      for (const c of rows) await this.syncConversationGraph(c.teamId, c.projectId, c.id);
+    })().catch((e: unknown) => this.logger.warn(`Chats not synced to the graph: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /**
+   * The conversation as a node: its title, a short summary (the latest answer that cited something, with its question), whether it is `useful`
+   * (an answer cited a source), the web pages cited, and a CITED link to every run, decision or artifact its answers cited. Never fails a reply.
+   */
+  async syncConversationGraph(teamId: string, projectId: string | null, conversationId: string): Promise<void> {
+    if (!this.graph) return;
+    try {
+      const [conversation] = await this.db.select().from(conversations).where(and(eq(conversations.teamId, teamId), eq(conversations.id, conversationId)));
+      if (!conversation) return;
+      const rows = await this.db.select().from(messages).where(and(eq(messages.teamId, teamId), eq(messages.conversationId, conversationId))).orderBy(asc(messages.position));
+      const cited = rows.flatMap((m) => (m.role === 'assistant' ? ((m.sources as ChatSource[] | null) ?? []).filter((s) => s.cited) : []));
+      const useful = cited.length > 0;
+      const lastIndex = rows.findLastIndex((m) => m.role === 'assistant' && ((m.sources as ChatSource[] | null) ?? []).some((s) => s.cited));
+      const at = lastIndex >= 0 ? lastIndex : rows.findLastIndex((m) => m.role === 'assistant');
+      const question = at > 0 ? rows[at - 1]?.text ?? '' : '';
+      const answer = at >= 0 ? rows[at]?.text ?? '' : '';
+      const summary = `Q: ${question.replace(/\s+/g, ' ').slice(0, 160)} A: ${answer.replace(/\s+/g, ' ').slice(0, 420)}`.slice(0, 600);
+      const ids = [...new Set(cited.filter((s) => s.kind === 'run' || s.kind === 'decision' || s.kind === 'artifact').map((s) => s.id))].slice(0, 40);
+      const web = [...new Set(cited.filter((s) => s.kind === 'web' && s.url).map((s) => s.url!))].slice(0, 5);
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('graph timed out')), GRAPH_TIMEOUT_MS).unref());
+      await Promise.race([
+        (async () => {
+          await this.graph!.write(teamId, UPSERT_CHAT, { id: conversationId, projectId: projectId ?? '', title: conversation.title.slice(0, 200), summary, useful, web });
+          if (ids.length) await this.graph!.write(teamId, LINK_CITED, { id: conversationId, ids });
+        })(),
+        timeout,
+      ]);
+    } catch (error) {
+      this.logger.warn(`Chat ${conversationId} not saved to the graph: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** Last 20 messages, oldest first. */

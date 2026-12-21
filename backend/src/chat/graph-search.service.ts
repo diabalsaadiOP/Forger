@@ -4,7 +4,7 @@ import { Neo4jService } from '../graph/neo4j.service.js';
 import { CurrentTeam } from '../session/current-team.js';
 
 export type GraphSearchResult = {
-  kind: 'run' | 'decision' | 'artifact';
+  kind: 'run' | 'decision' | 'artifact' | 'conversation';
   id: string;
   title: string;
   summary: string;
@@ -29,11 +29,12 @@ export function searchTerms(q: string): string[] {
 // `coalesce(title, request)` because Run nodes may carry the run request instead of a title.
 // A node matches when it contains at least one term; the more terms it contains, the higher it ranks.
 const SEARCH_CYPHER = `
-MATCH (n:Run|Decision|Artifact {teamId: $teamId})
+MATCH (n:Run|Decision|Artifact|Conversation {teamId: $teamId})
+WHERE NOT n:Conversation OR n.useful = true
 WITH n, coalesce(n.title, n.request, '') AS title, coalesce(n.summary, '') AS summary
 WITH n, title, summary, [t IN $terms WHERE toLower(title) CONTAINS t OR toLower(summary) CONTAINS t] AS hits
 WHERE size(hits) > 0 AND ($projectId = '' OR n.projectId = $projectId)
-RETURN CASE WHEN n:Run THEN 'run' WHEN n:Decision THEN 'decision' ELSE 'artifact' END AS kind,
+RETURN CASE WHEN n:Run THEN 'run' WHEN n:Decision THEN 'decision' WHEN n:Conversation THEN 'conversation' ELSE 'artifact' END AS kind,
        n.id AS id, title, summary, coalesce(n.projectId, '') AS projectId,
        CASE WHEN n:Run THEN n.id ELSE coalesce(n.runId, '') END AS runId
 ORDER BY size(hits) DESC, title, id

@@ -89,12 +89,12 @@ MERGE (x)-[:BASED_ON]->(b)`;
 
 // What an agent searching the graph sees besides the node: the run it came from, its project, and what it was based on.
 const SEARCH = `
-MATCH (n:Decision|Artifact {teamId: $teamId})
-WHERE coalesce(n.runId, '') <> $runId
+MATCH (n:Decision|Artifact|Conversation {teamId: $teamId})
+WHERE coalesce(n.runId, '') <> $runId AND (NOT n:Conversation OR n.useful = true)
   AND (toLower(coalesce(n.title, '')) CONTAINS toLower($q) OR toLower(coalesce(n.summary, '')) CONTAINS toLower($q))
 OPTIONAL MATCH (n)<-[:PRODUCED|DECIDED]-(r:Run)
 OPTIONAL MATCH (n)-[:IN_PROJECT]->(p:Project)
-RETURN CASE WHEN n:Decision THEN 'decision' ELSE 'artifact' END AS kind, coalesce(n.title, '') AS title, coalesce(n.summary, '') AS summary,
+RETURN CASE WHEN n:Decision THEN 'decision' WHEN n:Conversation THEN 'chat' ELSE 'artifact' END AS kind, coalesce(n.title, '') AS title, coalesce(n.summary, '') AS summary,
        head(collect(DISTINCT r.title)) AS run, head(collect(DISTINCT coalesce(p.name, p.title))) AS project,
        [(n)-[:BASED_ON]->(b) | b.title][..3] AS basedOn
 ORDER BY title LIMIT 5`;

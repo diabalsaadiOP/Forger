@@ -1,7 +1,7 @@
 // Provenance for chat answers. Sources are computed here, from what the tools returned in one request. The model never writes one:
 // it only cites numbers it saw in a tool result, and `applyCitations` throws away any number that is not in the list.
 
-export type ChatSourceKind = 'run' | 'decision' | 'artifact' | 'project' | 'web';
+export type ChatSourceKind = 'run' | 'decision' | 'artifact' | 'project' | 'web' | 'conversation';
 
 export type ChatSource = {
   n: number;
@@ -56,6 +56,8 @@ export function webUrl(u: string | undefined): string | undefined {
 /** Internal path of a source, or undefined when the ids needed for it are missing or not plain identifiers. */
 export function sourceHref(c: Pick<SourceCandidate, 'kind' | 'id' | 'projectId' | 'runId'>): string | undefined {
   if (c.kind === 'web') return undefined;
+  // an earlier chat: its own page (a project's chat, or the workspace chat) opened on that conversation
+  if (c.kind === 'conversation') return safe(c.id) ? (safe(c.projectId) ? `/projects/${encodeURIComponent(c.projectId)}/chat?thread=${encodeURIComponent(c.id)}` : `/chat?thread=${encodeURIComponent(c.id)}`) : undefined;
   if (c.kind === 'project') return safe(c.id) ? `/projects/${encodeURIComponent(c.id)}` : undefined;
   const runId = c.kind === 'run' ? c.id : c.runId;
   if (!safe(c.projectId) || !safe(runId)) return undefined;

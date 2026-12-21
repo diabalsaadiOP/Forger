@@ -6,7 +6,7 @@ const src = (over: Record<string, unknown> = {}) => ({ n: 1, kind: "run", id: "r
 
 describe("safeHref", () => {
   it("accepts internal paths", () => {
-    for (const ok of ["/", "/projects/p1", "/projects/p1/runs/r1", "/projects/client-portal/runs/3f2a-9c", "/projects/a%20b/runs/x.y"]) expect(safeHref(ok)).toBe(ok);
+    for (const ok of ["/chat?thread=3f2a-9c1d", "/projects/p1/chat?thread=abc_123", "/", "/projects/p1", "/projects/p1/runs/r1", "/projects/client-portal/runs/3f2a-9c", "/projects/a%20b/runs/x.y"]) expect(safeHref(ok)).toBe(ok);
   });
   it("rejects everything else", () => {
     const bad = [
@@ -33,7 +33,7 @@ describe("safeHref", () => {
       undefined,
       { toString: () => "/projects/p1" },
     ];
-    for (const b of bad) expect(safeHref(b), String(b)).toBeUndefined();
+    for (const b of [...bad, "/chat?thread=", "/chat?thread=a&x=1", "/chat?next=https://evil.example", "/chat?thread=a?b", "/?thread=a", "/chat?thread=<script>", "/chat?thread=" + "a".repeat(101), "//evil.example?thread=a"]) expect(safeHref(b), String(b)).toBeUndefined();
   });
 });
 
