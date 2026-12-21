@@ -1,4 +1,7 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PROVIDER_KEY, modelsOf } from '../ai/connected-models.js';
+import type { Env } from '../config/env.js';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, isNull, or } from 'drizzle-orm';
 import { PROJECT_LOOKUP, type ModelOption, type PersonaWriter, type ProjectLookup, type RoleSetup, type RunRole, type SettingsReader } from '../contracts/services.js';
@@ -33,12 +36,43 @@ const modelList = (v: unknown): ModelOption[] =>
     : [];
 
 @Injectable()
-export class SettingsService implements SettingsReader, PersonaWriter {
+export class SettingsService implements SettingsReader, PersonaWriter, OnApplicationBootstrap {
+  private readonly log = new Logger(SettingsService.name);
+
   constructor(
     @InjectDrizzle() private readonly db: Database,
     @Inject(PROJECT_LOOKUP) private readonly projects: ProjectLookup,
     private readonly currentTeam: CurrentTeam,
+    private readonly config: ConfigService<Env, true>,
   ) {}
+
+  /** A provider whose API key is set gets its models into the team's pickers once (the Gemini row is part of the seed). Never overwrites an existing row. */
+  async onApplicationBootstrap(): Promise<void> {
+    if (process.env.NODE_ENV === 'test') return;
+    try {
+      await this.registerProviders(this.currentTeam.teamId);
+    } catch (error) {
+      this.log.warn(`Provider models not registered: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async registerProviders(teamId: string): Promise<number> {
+    const providers = [
+      { provider: 'mistral', name: 'Mistral', detail: 'Medium, Small, Magistral, Codestral' },
+      { provider: 'groq', name: 'Groq', detail: 'GPT-OSS, Qwen' },
+    ] as const;
+    let added = 0;
+    for (const p of providers) {
+      if (!this.config.get(PROVIDER_KEY[p.provider], { infer: true })) continue;
+      const rows = await this.db
+        .insert(settingsItems)
+        .values({ id: `provider-${p.provider}`, teamId, projectId: null, kind: 'models', name: p.name, description: `Shared API key (${PROVIDER_KEY[p.provider]})`, detail: p.detail, config: { models: modelsOf(p.provider) } })
+        .onConflictDoNothing()
+        .returning({ id: settingsItems.id });
+      added += rows.length;
+    }
+    return added;
+  }
 
   // ---- HTTP side ----
 

@@ -1,9 +1,11 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createGroq } from '@ai-sdk/groq';
+import { createMistral } from '@ai-sdk/mistral';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { LanguageModel } from 'ai';
 import type { Env } from '../config/env.js';
-import { CONNECTED_MODELS, isConnectedModel } from './connected-models.js';
+import { CONNECTED_MODELS, PROVIDER_KEY, isConnectedModel, providerOf, type ConnectedModelId } from './connected-models.js';
 
 /** Call options for every model call: retries cover Gemini's transient 503s, the timeout bounds a stuck call. */
 export const AI_TIMEOUT_MS = 90_000;
@@ -16,6 +18,8 @@ export function aiCallOptions(signal?: AbortSignal) {
 @Injectable()
 export class ModelRegistry {
   private google?: ReturnType<typeof createGoogleGenerativeAI>;
+  private mistral?: ReturnType<typeof createMistral>;
+  private groq?: ReturnType<typeof createGroq>;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
 
@@ -31,12 +35,20 @@ export class ModelRegistry {
     return models.filter((m) => isConnectedModel(m.id));
   }
 
-  /** 400 for an unconnected option, 503 when the API key is missing. */
+  /** Whether the API key of the model's provider is set. */
+  configured(optionId: string): boolean {
+    if (!isConnectedModel(optionId)) return false;
+    return Boolean(this.config.get(PROVIDER_KEY[providerOf(optionId)], { infer: true }));
+  }
+
+  /** 400 for an unconnected option, 503 when the API key of its provider is missing. */
   languageModel(optionId: string): LanguageModel {
     this.assertConnected(optionId);
-    const apiKey = this.config.get('GOOGLE_GENERATIVE_AI_API_KEY', { infer: true });
-    if (!apiKey) throw new ServiceUnavailableException('AI is not configured: set GOOGLE_GENERATIVE_AI_API_KEY in backend/.env.');
-    this.google ??= createGoogleGenerativeAI({ apiKey });
-    return this.google(optionId);
+    const provider = providerOf(optionId as ConnectedModelId);
+    const apiKey = this.config.get(PROVIDER_KEY[provider], { infer: true });
+    if (!apiKey) throw new ServiceUnavailableException(`The ${provider} models are not configured: set ${PROVIDER_KEY[provider]} in backend/.env.`);
+    if (provider === 'mistral') return (this.mistral ??= createMistral({ apiKey }))(optionId);
+    if (provider === 'groq') return (this.groq ??= createGroq({ apiKey }))(optionId);
+    return (this.google ??= createGoogleGenerativeAI({ apiKey }))(optionId);
   }
 }

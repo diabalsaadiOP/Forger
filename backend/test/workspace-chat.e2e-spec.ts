@@ -94,6 +94,7 @@ describe('Workspace chat (e2e, scripted model, throwaway schema, tagged graph)',
       .useValue({
         assertConnected: (id: string) => registry().assertConnected(id),
         connectedOnly: (m: { id: string }[]) => registry().connectedOnly(m),
+        configured: (id: string) => id.startsWith('gemini'), // only the Google key is set in tests
         languageModel: (id: string) => {
           registry().languageModel(id); // 400 or 503 exactly like the real registry
           return mock;

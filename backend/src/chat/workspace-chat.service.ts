@@ -48,7 +48,7 @@ export class WorkspaceChatService {
       this.lookup.list(teamId),
       conversationId ? this.chat.conversationOf(teamId, null, conversationId) : this.chat.latestConversation(teamId, null).then((rows) => rows[0]),
     ]);
-    const connected = Object.entries(CONNECTED_MODELS).map(([id, label]) => ({ id, label }));
+    const connected = Object.entries(CONNECTED_MODELS).filter(([id]) => this.models.configured(id)).map(([id, label]) => ({ id, label })); // only models whose provider key is set
     return {
       title: conversation?.title ?? 'New chat',
       models: connected,
