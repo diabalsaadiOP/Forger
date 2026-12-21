@@ -3,7 +3,7 @@
 // the only fakes are the scripted model (no Gemini) and a local bare repository as the "remote" (HostGit allowLocalRepos, never set in production).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -177,6 +177,42 @@ describe.skipIf(!process.env.RUN_SANDBOX_TESTS)('whole build phase on a real con
     const patch = (await http().get(`/api/runs/${id}/patch`).expect(200)).text;
     expect(patch).toContain('diff --git a/double.js b/double.js');
     expect(JSON.stringify(run)).not.toContain(TOKEN);
+    expect(mock.prompts.some((p) => p.text.includes(TOKEN))).toBe(false);
+  });
+
+  it('a project without a GitHub repo: the run clones its local folder, and the branch is created inside that folder (no token, no push)', async () => {
+    const created = (await http().post('/api/projects').send({ name: 'Local Real' }).expect(201)).body;
+    const folder = created.localPath as string;
+    for (const [f, c] of Object.entries(FILES)) {
+      mkdirSync(dirname(join(folder, f)), { recursive: true });
+      writeFileSync(join(folder, f), c);
+    }
+    git(folder, 'add', '-A');
+    git(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'add the fixture');
+    await seedFoundation(db, TEAM, [created.id]); // approved documents: straight to the Architect
+    script = (c) => {
+      if (c.role === 'dev' && c.tools) {
+        if (c.step === 0) return { tool: 'write_file', input: { path: 'double.js', content: DOUBLE } };
+        if (c.step === 1) return { tool: 'write_file', input: { path: 'test/double.test.js', content: DOUBLE_TEST(4) } };
+        return { final: devSummary };
+      }
+      if (c.role === 'qa' && c.tools) return c.step === 0 ? { tool: 'run_command', input: { command: 'node --test' } } : { final: qaVerdict({ headline: 'Looks right' }) };
+      return sandboxHappy(c);
+    };
+    const id = (await http().post(`/api/projects/${created.id}/runs`).send(body).expect(201)).body.runId as string;
+    await waitFor(id, 'waiting');
+    await http().post(`/api/runs/${id}/approve`).send({}).expect(200);
+    const run = await waitFor(id, 'done');
+    expect(run).toMatchObject({ mode: 'sandbox', branchPushed: true, stage: 'Done' });
+    expect(run.notice).toContain(`forger/${id}`);
+    expect(run.notice).toContain(folder);
+    expect(run.result.branchUrl).toBeUndefined(); // there is no GitHub page for a local branch
+    expect(run.result.qa.headline).toBe('Tests passed: `node --test`');
+    // the branch is really in the local folder, with the change, while the user's checkout is untouched
+    expect(git(folder, 'branch', '--list').trim()).toContain(`forger/${id}`);
+    expect(git(folder, 'show', `forger/${id}:double.js`)).toBe(DOUBLE);
+    expect(git(folder, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+    expect(existsSync(join(folder, 'double.js'))).toBe(false);
     expect(mock.prompts.some((p) => p.text.includes(TOKEN))).toBe(false);
   });
 

@@ -73,6 +73,12 @@ export class HostGit {
     await this.git(args, { token: o.token, host: target.host });
   }
 
+  /** A new repository on `main` (no hooks, nothing from the user's git config). */
+  async init(dir: string, branch = 'main'): Promise<void> {
+    if (!BRANCH_RE.test(branch)) throw new SandboxError('Branch name is not valid.');
+    await this.git([...HARDEN, 'init', '-q', '-b', branch], { cwd: dir });
+  }
+
   /** Stages everything and commits. Returns the new commit sha, or null when there was nothing to commit. */
   async commitAll(dir: string, message: string, author: GitAuthor): Promise<string | null> {
     await this.git([...HARDEN, 'add', '-A'], { cwd: dir });

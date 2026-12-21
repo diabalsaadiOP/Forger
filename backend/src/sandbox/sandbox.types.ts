@@ -1,3 +1,4 @@
+import type { HostGit } from './host-git.js';
 /** Shapes shared by the sandbox files. The runtime interface is deliberately tiny: the common subset of kiri, podman and docker. */
 
 export interface ContainerSpec {
@@ -84,6 +85,8 @@ export interface SandboxInput {
   /** Overrides the lockfile-based install command. Runs in the container with network. */
   installCommand?: string;
   signal?: AbortSignal;
+  /** A local project's folder is cloned with a git that accepts local paths; GitHub projects use the service's own (https only). */
+  git?: HostGit;
 }
 
 export interface RunOptions {

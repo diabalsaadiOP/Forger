@@ -21,10 +21,12 @@ export interface PublishInput {
   patch: string;
   truncated: boolean;
   runId: string;
+  /** A local project: `repoUrl` is its folder, there is no token, and the branch is created in that folder instead of pushed to GitHub. */
+  local?: boolean;
 }
 
-/** `pushed: true` only after `git push` succeeded. `notice` says why nothing was pushed. */
-export type PublishOutcome = { pushed: true; notice: null } | { pushed: false; notice: string };
+/** `pushed: true` only after `git push` succeeded (for a local project: after the branch was created in its folder). `notice` says why nothing was pushed, or where a local branch is. */
+export type PublishOutcome = { pushed: true; notice: string | null; local?: true } | { pushed: false; notice: string };
 
 const notPushed = (notice: string): PublishOutcome => ({ pushed: false, notice });
 
@@ -44,11 +46,11 @@ export async function publishBranch(i: PublishInput): Promise<PublishOutcome> {
   if (i.truncated) return notPushed('Not pushed: the patch is larger than 2 MB and was truncated. The truncated patch is available to download.');
   const refused = inspectPatch(i.patch);
   if (refused) return notPushed(`Not pushed: the change was refused (${refused}). ${AVAILABLE}`);
-  if (!i.token) return notPushed(NO_TOKEN_NOTICE);
+  if (!i.token && !i.local) return notPushed(NO_TOKEN_NOTICE);
 
   const dir = await mkdtemp(join(tmpdir(), 'forger-publish-'));
   try {
-    await i.git.clone(i.repoUrl, dir, { token: i.token });
+    await i.git.clone(i.repoUrl, dir, i.token ? { token: i.token } : {});
     await i.git.createBranch(dir, i.branch, i.baseCommit).catch(() => i.git.createBranch(dir, i.branch));
     try {
       await i.git.applyPatch(dir, i.patch);
@@ -57,8 +59,8 @@ export async function publishBranch(i: PublishInput): Promise<PublishOutcome> {
     }
     const sha = await i.git.commitAll(dir, `forger: ${i.runId}`, AUTHOR);
     if (!sha) return notPushed(`Not pushed: the change produced no commit. ${AVAILABLE}`);
-    await i.git.push(dir, i.branch, { token: i.token });
-    return { pushed: true, notice: null };
+    await i.git.push(dir, i.branch, i.token ? { token: i.token } : {});
+    return i.local ? { pushed: true, notice: `Created the branch ${i.branch} in the local project folder (${i.repoUrl}). Merge it there when you like it.`, local: true } : { pushed: true, notice: null };
   } catch (e) {
     return notPushed(`Not pushed: the push failed (${pushFailureReason(e)}). ${AVAILABLE}`);
   } finally {

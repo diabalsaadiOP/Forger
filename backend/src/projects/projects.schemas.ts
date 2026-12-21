@@ -13,12 +13,14 @@ export const createProjectSchema = z.object({
     .min(1, 'Enter a project name.')
     .max(60, 'A project name is at most 60 characters.')
     .regex(NAME, `A project name may use letters, digits, spaces and - _ . & ' only.`),
+  // Optional: a project without a GitHub repository gets a local git folder created by Forger (see local-repos.service.ts).
   repoUrl: z
-    .string('Enter the repository.')
+    .string()
     .trim()
-    .min(1, 'Enter the repository.')
     .max(300, 'The repository is at most 300 characters.')
+    .optional()
     .transform((raw, ctx) => {
+      if (!raw) return undefined;
       try {
         return parseGithubRepo(raw);
       } catch (e) {

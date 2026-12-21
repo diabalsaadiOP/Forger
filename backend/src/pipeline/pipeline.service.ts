@@ -4,7 +4,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { DEFAULT_MODEL_ID } from '../ai/connected-models.js';
-import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
+import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, LOCAL_REPOS, type LocalRepos, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { projects as projectsTable } from '../projects/projects.schema.js';
 import { runs } from '../runs/runs.schema.js';
@@ -69,7 +69,11 @@ const foundationNotes = (r: { foundationCheck?: { verdict: keyof typeof FOUNDATI
 /** A model must not claim a push: only the pipeline pushes, after review. */
 const noPushClaim = (text: string) => (/\bpush(ed|ing)?\b/i.test(text) ? 'See the diff.' : text);
 
-type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token: string | null; repoUrl: string };
+type BuildSandbox = { session: SandboxSession; close: () => Promise<void>; token: string | null; repoUrl: string; local: boolean };
+
+// A local project's folder is cloned and published to with a git that accepts local paths. The path comes from LocalRepos (built from a
+// validated slug), never from a request; every other project keeps the https-only git.
+const localGit = new HostGit({ allowLocalRepos: true });
 
 const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
 
@@ -103,6 +107,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(USAGE_RECORDER) private readonly usage: UsageRecorder,
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Inject(WEB_SEARCH) private readonly search: WebSearch,
+    @Inject(LOCAL_REPOS) private readonly localRepos: LocalRepos,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
 
@@ -491,16 +496,24 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** A short-lived read-only session (no install, no network) so the plan is grounded in the real repo; undefined means plan from the graph only. */
+  /** Where a project's code is: its local folder (and the git that may read it), or its GitHub repository. */
+  private repoTarget(repoUrl: string): { repoUrl: string; local: boolean; git?: HostGit } {
+    const path = this.localRepos.pathOf(repoUrl);
+    return path ? { repoUrl: path, local: true, git: localGit } : { repoUrl, local: false };
+  }
+
   private async openPlanSandbox(row: RunRow, signal: AbortSignal): Promise<{ tools: ReadTools; close: () => Promise<void> } | undefined> {
     try {
       const project = await this.projects.findById(row.teamId, row.projectId);
       if (!project || (await this.sandbox.status()).status !== 'up') return undefined;
-      const token = await this.credentials.getToken(row.teamId, row.projectId);
+      const target = this.repoTarget(project.repoUrl);
+      const token = target.local ? null : await this.credentials.getToken(row.teamId, row.projectId);
       const session = await this.sandbox.open({
         runId: row.id,
         teamId: row.teamId,
         projectId: row.projectId,
-        repoUrl: project.repoUrl,
+        repoUrl: target.repoUrl,
+        ...(target.git ? { git: target.git } : {}),
         ...(token ? { token } : {}),
         signal: AbortSignal.any([signal, AbortSignal.timeout(PLAN_SANDBOX_WAIT_MS)]),
       });
@@ -526,14 +539,16 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     const project = await this.projects.findById(row.teamId, row.projectId);
     if (!project) return { reason: 'the repository URL is not usable' };
     if ((await this.sandbox.status()).status !== 'up') return { reason: 'the sandbox runtime or image is not available' };
-    const token = await this.credentials.getToken(row.teamId, row.projectId);
+    const target = this.repoTarget(project.repoUrl);
+    const token = target.local ? null : await this.credentials.getToken(row.teamId, row.projectId);
     let session: SandboxSession;
     try {
       session = await this.sandbox.open({
         runId: row.id,
         teamId: row.teamId,
         projectId: row.projectId,
-        repoUrl: project.repoUrl,
+        repoUrl: target.repoUrl,
+        ...(target.git ? { git: target.git } : {}),
         ...(token ? { token } : {}),
         signal,
       });
@@ -542,7 +557,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       return { reason: fallbackReason(error) };
     }
     const close = closeOnce(session, signal);
-    const opened: BuildSandbox = { session, close, token, repoUrl: project.repoUrl };
+    const opened: BuildSandbox = { session, close, token, repoUrl: target.repoUrl, local: target.local };
     let reported: Promise<unknown> = Promise.resolve();
     let said = false;
     const watch = setInterval(() => {
@@ -769,8 +784,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
 
         row = await this.step(row, signal, { stages: stageMeta(row.stages, 'Review', 'Publishing branch'), notice: 'Publishing branch', artifacts: art });
         const outcome = await publishBranch({
-          git: this.git,
+          git: sb.local ? localGit : this.git,
           repoUrl: sb.repoUrl,
+          ...(sb.local ? { local: true } : {}),
           token: sb.token,
           branch: row.branch,
           ...(session.baseCommit ? { baseCommit: session.baseCommit } : {}),
@@ -830,7 +846,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       },
       review: {
         headline: `Reviewed · ${noPushClaim(review.headline)}`,
-        notes: [...foundationNotes(review), ...review.notes.map(noPushClaim), outcome.pushed ? `Pushed to ${row.branch}.` : outcome.notice],
+        notes: [...foundationNotes(review), ...review.notes.map(noPushClaim), outcome.pushed ? (outcome.local ? `Created ${row.branch} in the local project folder.` : `Pushed to ${row.branch}.`) : outcome.notice],
       },
       graph: graphLines,
       ...(branchUrl ? { branchUrl } : {}),
@@ -840,7 +856,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       status: 'done',
       stage: 'Done',
       stages: stagesDone(row.stages, attempts, art.senders, reviewMeta),
-      notice: outcome.pushed ? null : outcome.notice,
+      notice: outcome.notice,
       result,
       artifacts: { ...art, graphSaved: [...saved, ...(plannedBefore ? ['plan'] : [])] },
     });

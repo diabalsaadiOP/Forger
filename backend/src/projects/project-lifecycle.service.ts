@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, inArray } from 'drizzle-orm';
-import { INTERVIEW_PERSONA, PROJECT_VIEW, SETTINGS_READER, type ProjectView, type ProjectViewReader, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, LOCAL_REPOS, PROJECT_VIEW, SETTINGS_READER, type ProjectView, type ProjectViewReader, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { conversations } from '../chat/chat.schema.js';
 import { Neo4jService } from '../graph/neo4j.service.js';
@@ -10,6 +10,7 @@ import { runs } from '../runs/runs.schema.js';
 import { settingsItems } from '../settings/settings.schema.js';
 import { projectDocs } from '../foundation/foundation.schema.js';
 import { tokenUsage } from '../usage/usage.schema.js';
+import { LocalReposService } from './local-repos.service.js';
 import { projects } from './projects.schema.js';
 import { RESERVED_SLUG, slugify, type CreateProject } from './projects.schemas.js';
 
@@ -33,6 +34,7 @@ export class ProjectLifecycleService {
     @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
     private readonly pipeline: PipelineService,
     private readonly graph: Neo4jService,
+    @Inject(LOCAL_REPOS) private readonly localRepos: LocalReposService,
   ) {}
 
   /** The team's personas: the only ones a new project may use. */
@@ -50,12 +52,21 @@ export class ProjectLifecycleService {
     // the primary key (team, id) decides a race between two creates of the same slug
     const inserted = await this.db
       .insert(projects)
-      .values({ teamId, id, name: input.name, repoUrl: input.repoUrl, personaId })
+      .values({ teamId, id, name: input.name, repoUrl: input.repoUrl ?? `local:${id}`, personaId })
       .onConflictDoNothing()
       .returning({ id: projects.id });
     if (inserted.length === 0) throw new ConflictException(`A project named "${input.name}" already exists.`);
+    if (!input.repoUrl) {
+      // no GitHub repository: the project's code lives in a local git folder. If it cannot be made, the project is not created.
+      try {
+        await this.localRepos.create(id, input.name);
+      } catch (error) {
+        await this.db.delete(projects).where(and(eq(projects.teamId, teamId), eq(projects.id, id)));
+        throw error;
+      }
+    }
     // the project's node in the knowledge graph, so everything about it hangs off one place (best effort: a graph outage never fails a create)
-    await this.graph.write(teamId, UPSERT_PROJECT_NODE, { id, name: input.name.slice(0, 120), repoUrl: input.repoUrl.slice(0, 300) }).catch((e: unknown) => this.log.warn(`Project ${id} not added to the graph: ${e instanceof Error ? e.message : String(e)}`));
+    await this.graph.write(teamId, UPSERT_PROJECT_NODE, { id, name: input.name.slice(0, 120), repoUrl: (input.repoUrl ?? `local:${id}`).slice(0, 300) }).catch((e: unknown) => this.log.warn(`Project ${id} not added to the graph: ${e instanceof Error ? e.message : String(e)}`));
     return (await this.view.get(teamId, id))!;
   }
 

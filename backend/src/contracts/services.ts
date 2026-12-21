@@ -34,6 +34,8 @@ export interface ProjectView {
   lastRun?: { request: string; startedAt: string };
   /** True when an encrypted repo token is stored. The token itself is never exposed. */
   repoTokenSet: boolean;
+  /** A project without a GitHub repository (`repoUrl` is `local:<slug>`): the folder Forger keeps its code in. */
+  localPath?: string;
 }
 export interface ProjectViewReader {
   get(teamId: string, id: string): Promise<ProjectView | null>;
@@ -152,3 +154,14 @@ export interface WebSearch {
 
 /** The id of a project document's node in the knowledge graph (the same everywhere a document is linked). */
 export const docNodeId = (projectId: string, id: number) => `doc-${projectId}-${id}`;
+
+/**
+ * A project without a GitHub repository keeps its code in a local git folder that Forger creates (`repoUrl` is `local:<slug>`).
+ * The folder path is only ever built here from the slug, never taken from a request.
+ */
+export const LOCAL_REPOS = Symbol('LOCAL_REPOS');
+export interface LocalRepos {
+  isLocal(repoUrl: string): boolean;
+  /** The absolute folder of a local project, or null for a GitHub project (or a value that is not a valid local repo). */
+  pathOf(repoUrl: string): string | null;
+}

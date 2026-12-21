@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Post, NotFoundException, Param, Put, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Post, NotFoundException, Param, Put, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiConflictResponse, ApiCreatedResponse, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { CurrentTeam } from '../session/current-team.js';
+import { LocalReposService } from './local-repos.service.js';
+import { ProjectsService } from './projects.service.js';
 import { ProjectLifecycleService } from './project-lifecycle.service.js';
 import { createProjectSchema, type CreateProject } from './projects.schemas.js';
 import { ProjectViewService } from './project-view.service.js';
@@ -18,6 +20,8 @@ export class ProjectsController {
     private readonly view: ProjectViewService,
     private readonly credentials: RepoCredentialsService,
     private readonly lifecycle: ProjectLifecycleService,
+    private readonly localRepos: LocalReposService,
+    private readonly projectsSvc: ProjectsService,
     private readonly current: CurrentTeam,
   ) {}
 
@@ -43,6 +47,9 @@ export class ProjectsController {
   @Put(':id/repo-token')
   @HttpCode(200)
   async setRepoToken(@Param('id', { schema: idSchema }) id: string, @Body({ schema: repoTokenSchema }) body: { token: string }) {
+    const project = await this.projectsSvc.findById(this.current.teamId, id);
+    if (!project) throw new NotFoundException('Project not found.');
+    if (this.localRepos.isLocal(project.repoUrl)) throw new BadRequestException('This project has no GitHub repository, so there is no token to set. Its runs create branches in its local folder.');
     if (!(await this.credentials.setToken(this.current.teamId, id, body.token))) throw new NotFoundException('Project not found.');
     return { repoTokenSet: true };
   }

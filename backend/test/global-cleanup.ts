@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import neo4j from 'neo4j-driver';
 import { Client } from 'pg';
@@ -63,7 +64,11 @@ export default async function setup(): Promise<() => Promise<void>> {
     }
   }
   process.env.FORGER_TEST_RUN = `${process.pid}-${randomBytes(3).toString('hex')}`; // the workers inherit it
+  // projects created without a GitHub repo get a local git folder: in tests it is a temp directory, never the developer's ~/forger-projects
+  const projectsDir = mkdtempSync(join(tmpdir(), 'forger-test-projects-'));
+  process.env.FORGER_PROJECTS_DIR = projectsDir;
   return async () => {
+    rmSync(projectsDir, { recursive: true, force: true });
     if (existsSync(runFile())) await sweep(runFile());
   };
 }

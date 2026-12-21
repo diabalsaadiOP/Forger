@@ -130,7 +130,7 @@ export class SandboxService implements OnModuleInit, OnApplicationShutdown {
     let timer: NodeJS.Timeout | undefined;
     const session: SandboxSession = new SandboxSession(
       this.runtime,
-      this.git,
+      input.git ?? this.git,
       input,
       { ...DEFAULT_LIMITS, ...this.opts.limits, image: this.opts.image },
       { id: this.ownerId, pid: process.pid },

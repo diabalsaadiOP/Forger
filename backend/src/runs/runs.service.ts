@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { INTERVIEW_PERSONA, PERSONA_WRITER, docNodeId, WEB_SEARCH, type WebSearch, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
+import { INTERVIEW_PERSONA, LOCAL_REPOS, type LocalRepos, PERSONA_WRITER, docNodeId, WEB_SEARCH, type WebSearch, type FoundationKind, PROJECT_DOCS, PROJECT_LOOKUP, PROJECT_PERSONA, PROJECT_VIEW, SETTINGS_READER, type PersonaWriter, type ProjectDocs, type ProjectPersonaSetter, type ProjectLookup, type ProjectRecord, type ProjectViewReader, type RoleSetup, type SettingsReader } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { DEFAULT_MODEL_ID, isConnectedModel } from '../ai/connected-models.js';
 import { ModelRegistry } from '../ai/model-registry.js';
@@ -46,6 +46,7 @@ export class RunsService {
     @Inject(PERSONA_WRITER) private readonly personaWriter: PersonaWriter,
     @Inject(PROJECT_PERSONA) private readonly projectPersona: ProjectPersonaSetter,
     @Inject(WEB_SEARCH) private readonly search: WebSearch,
+    @Inject(LOCAL_REPOS) private readonly localRepos: LocalRepos,
   ) {}
 
   private get teamId() {
@@ -93,7 +94,7 @@ export class RunsService {
     ]);
     return {
       project: view,
-      repo: project.repoUrl.replace(/^github\.com\//, ''),
+      repo: this.localRepos.pathOf(project.repoUrl) ?? project.repoUrl.replace(/^github\.com\//, ''),
       baseBranch: 'main', // shortcut: always main, read the repo default branch when the GitHub integration lands
       // a preview, not a reservation: another start may take this number first
       nextBranch: `forger/run-${(last[0]?.last ?? 0) + 1}`,

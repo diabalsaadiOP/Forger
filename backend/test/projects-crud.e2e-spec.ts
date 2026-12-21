@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -192,6 +192,56 @@ describe('Projects create and delete (e2e)', () => {
       expect(res.body.persona).toEqual({ id: '', name: 'Not set yet' });
     });
 
+    describe('without a GitHub repository (opt-in): a local git folder', () => {
+      const base = () => process.env.FORGER_PROJECTS_DIR!; // a temp directory in tests (test/global-cleanup.ts)
+      const sh = (dir: string, ...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
+
+      it('no repo (omitted or empty) creates the project with a folder of its own, a first commit and no token', async () => {
+        for (const [name, extra] of [['Local One', {}], ['Local Two', { repoUrl: '' }], ['Local Three', { repoUrl: '   ' }]] as const) {
+          const res = await http().post('/api/projects').send({ name, ...extra }).expect(201);
+          const dir = join(base(), res.body.id);
+          expect(res.body).toMatchObject({ name, repoUrl: `local:${res.body.id}`, localPath: dir, repoTokenSet: false });
+          expect(sh(dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+          expect(sh(dir, 'log', '--format=%s')).toBe('Initial commit');
+          expect((await http().get(`/api/projects/${res.body.id}`).expect(200)).body.localPath).toBe(dir);
+          expect((await db.select().from(projects).where(eq(projects.id, res.body.id)))[0]!.repoUrl).toBe(`local:${res.body.id}`);
+        }
+      });
+
+      it('a GitHub project is unchanged: no folder, no localPath', async () => {
+        const res = await http().post('/api/projects').send({ name: 'Github One', repoUrl: 'github.com/acme/one' }).expect(201);
+        expect(res.body.repoUrl).toBe('github.com/acme/one');
+        expect(res.body).not.toHaveProperty('localPath');
+        expect(existsSync(join(base(), res.body.id))).toBe(false);
+      });
+
+      it('a folder that already exists is never reused: 409, the folder is untouched and no project row is left', async () => {
+        mkdirSync(join(base(), 'already-there'));
+        writeFileSync(join(base(), 'already-there', 'mine.txt'), 'keep me');
+        const res = await http().post('/api/projects').send({ name: 'Already There' }).expect(409);
+        expect(res.body.message).toContain('already exists');
+        expect(await rowsOf(projects, TEAM, 'already-there')).toHaveLength(0);
+        expect(existsSync(join(base(), 'already-there', 'mine.txt'))).toBe(true);
+        expect(existsSync(join(base(), 'already-there', '.git'))).toBe(false);
+      });
+
+      it('has no GitHub token to set (400), and its run setup names the folder', async () => {
+        const created = (await http().post('/api/projects').send({ name: 'No Token Here' }).expect(201)).body;
+        const res = await http().put(`/api/projects/${created.id}/repo-token`).send({ token: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' }).expect(400);
+        expect(res.body.message).toContain('no GitHub repository');
+        expect((await http().get(`/api/projects/${created.id}/run-setup`).expect(200)).body.repo).toBe(created.localPath);
+      });
+
+      it('deleting a local project keeps its folder: it holds the user\'s code', async () => {
+        const created = (await http().post('/api/projects').send({ name: 'Keep My Folder' }).expect(201)).body;
+        writeFileSync(join(created.localPath, 'work.txt'), 'my work');
+        await http().delete(`/api/projects/${created.id}`).expect(204);
+        expect(await rowsOf(projects, TEAM, created.id)).toHaveLength(0);
+        expect(existsSync(join(created.localPath, 'work.txt'))).toBe(true);
+        expect(existsSync(join(created.localPath, '.git'))).toBe(true);
+      });
+    });
+
     it('409 for a duplicate name, and for two names with the same slug; no row is added', async () => {
       await http().post('/api/projects').send({ name: 'Dup Name', repoUrl: 'github.com/a/b' }).expect(201);
       const again = await http().post('/api/projects').send({ name: 'Dup Name', repoUrl: 'github.com/a/c' }).expect(409);
@@ -218,8 +268,6 @@ describe('Projects create and delete (e2e)', () => {
       ['name with markup', { name: '<b>x</b>', repoUrl: valid.repoUrl }, 'letters'],
       ['name with a newline', { name: 'a\nb', repoUrl: valid.repoUrl }, 'letters'],
       ['name not a string', { name: 5, repoUrl: valid.repoUrl }, 'project name'],
-      ['missing repo', { name: 'Ok' }, 'repository'],
-      ['empty repo', { name: 'Ok', repoUrl: '' }, 'repository'],
       ['gitlab', { name: 'Ok', repoUrl: 'https://gitlab.com/a/b' }, 'github.com'],
       ['lookalike host', { name: 'Ok', repoUrl: 'https://github.com.evil.com/a/b' }, 'github.com'],
       ['http', { name: 'Ok', repoUrl: 'http://github.com/a/b' }, 'https'],

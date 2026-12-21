@@ -5,6 +5,7 @@ import { SETTINGS_READER, type ProjectRecord, type ProjectView, type ProjectView
 import type { Database } from '../database/database.js';
 import { runs } from '../runs/runs.schema.js';
 import { projects } from './projects.schema.js';
+import { LocalReposService } from './local-repos.service.js';
 import { ProjectsService } from './projects.service.js';
 
 /** Builds the frontend `Project` view. Provided to others as PROJECT_VIEW. */
@@ -14,6 +15,7 @@ export class ProjectViewService implements ProjectViewReader {
     @InjectDrizzle() private readonly db: Database,
     private readonly projects: ProjectsService,
     @Inject(SETTINGS_READER) private readonly settings: SettingsReader,
+    private readonly localRepos: LocalReposService,
   ) {}
 
   async get(teamId: string, id: string): Promise<ProjectView | null> {
@@ -58,6 +60,8 @@ export class ProjectViewService implements ProjectViewReader {
       status: running ? 'running' : waiting > 0 ? 'waiting' : 'idle',
       repoTokenSet: tokenRow?.set ?? false,
     };
+    const localPath = this.localRepos.pathOf(p.repoUrl);
+    if (localPath) view.localPath = localPath;
     if (running) view.activeStage = running.stage;
     else if (waiting > 0) view.waitingCount = waiting;
     if (last[0]) view.lastRun = { request: last[0].request, startedAt: last[0].startedAt.toISOString() };
