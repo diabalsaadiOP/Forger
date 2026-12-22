@@ -20,6 +20,7 @@ export class ModelRegistry {
   private google?: ReturnType<typeof createGoogleGenerativeAI>;
   private groq?: ReturnType<typeof createGroq>;
   private cloudflare?: ReturnType<typeof createOpenAICompatible>;
+  private trinity?: ReturnType<typeof createOpenAICompatible>;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
 
@@ -39,7 +40,7 @@ export class ModelRegistry {
   configured(optionId: string): boolean {
     if (!isConnectedModel(optionId)) return false;
     const provider = providerOf(optionId);
-    return Boolean(this.config.get(PROVIDER_KEY[provider], { infer: true })) && (provider !== 'cloudflare' || Boolean(this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true })));
+    return Boolean(this.config.get(PROVIDER_KEY[provider], { infer: true })) && (provider !== 'cloudflare' || Boolean(this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true }))) && (provider !== 'trinity' || Boolean(this.config.get('TRINITY_BASE_URL', { infer: true })));
   }
 
   /** 400 for an unconnected option, 503 when the API key of its provider is missing. */
@@ -48,6 +49,11 @@ export class ModelRegistry {
     const provider = providerOf(optionId as ConnectedModelId);
     const apiKey = this.config.get(PROVIDER_KEY[provider], { infer: true });
     if (!apiKey) throw new ServiceUnavailableException(`The ${provider} models are not configured: set ${PROVIDER_KEY[provider]} in backend/.env.`);
+    if (provider === 'trinity') {
+      const baseURL = this.config.get('TRINITY_BASE_URL', { infer: true });
+      if (!baseURL) throw new ServiceUnavailableException('The self-hosted model is not configured: set TRINITY_BASE_URL in backend/.env.');
+      return (this.trinity ??= createOpenAICompatible({ name: 'trinity', apiKey, baseURL, supportsStructuredOutputs: true }))(optionId);
+    }
     if (provider === 'cloudflare') {
       const account = this.config.get('CLOUDFLARE_ACCOUNT_ID', { infer: true });
       if (!account) throw new ServiceUnavailableException('The cloudflare models are not configured: set CLOUDFLARE_ACCOUNT_ID in backend/.env.');

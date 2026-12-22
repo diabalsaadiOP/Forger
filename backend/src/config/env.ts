@@ -20,6 +20,9 @@ export const envSchema = z.object({
   // Cloudflare Workers AI (https://dash.cloudflare.com): both are needed for its models to appear in the pickers.
   CLOUDFLARE_API_TOKEN: z.string().min(1).optional(),
   CLOUDFLARE_ACCOUNT_ID: z.string().min(1).optional(),
+  // A self-hosted OpenAI-compatible (vLLM) server: its base URL (ending in /v1) and key. Both are needed.
+  TRINITY_BASE_URL: z.url().optional(),
+  TRINITY_API_KEY: z.string().min(1).optional(),
   // Encrypts stored repo tokens (AES-256-GCM). Optional so the app boots without it; saving a token answers 503 until it is set.
   FORGER_SECRET: z.string().min(32).optional(),
   // The sandbox: a Docker-compatible CLI (`kiri`, `podman` or `docker`) that runs one locked-down container per run.

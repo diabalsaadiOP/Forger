@@ -10,6 +10,8 @@ export const CONNECTED_MODELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B · Groq',
   'openai/gpt-oss-20b': 'GPT-OSS 20B · Groq',
   'qwen/qwen3.8-27b': 'Qwen 3.8 27B · Groq',
+  // A self-hosted vLLM server (TRINITY_BASE_URL and TRINITY_API_KEY). A reasoning model: fine for structured answers, unreliable with tools.
+  'trinity-mini': 'Trinity Mini · Self-hosted',
   // Cloudflare Workers AI (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID): the free-tier text models that returned a valid structured (JSON schema) answer on a real call.
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast': 'Llama 3.3 70B · Cloudflare',
   '@cf/meta/llama-4-scout-17b-16e-instruct': 'Llama 4 Scout 17B · Cloudflare',
@@ -18,14 +20,14 @@ export const CONNECTED_MODELS = {
 } as const;
 
 export type ConnectedModelId = keyof typeof CONNECTED_MODELS;
-export type ModelProvider = 'google' | 'groq' | 'cloudflare';
+export type ModelProvider = 'google' | 'groq' | 'cloudflare' | 'trinity';
 
 /** Which API serves a connected model. */
 export const providerOf = (id: ConnectedModelId): ModelProvider =>
-  id.startsWith('gemini') ? 'google' : id.startsWith('@cf/') ? 'cloudflare' : 'groq';
+  id.startsWith('gemini') ? 'google' : id.startsWith('@cf/') ? 'cloudflare' : id.startsWith('trinity') ? 'trinity' : 'groq';
 
 /** The env key of each provider: its models are usable only when it is set. */
-export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', groq: 'GROQ_API_KEY', cloudflare: 'CLOUDFLARE_API_TOKEN' } as const;
+export const PROVIDER_KEY = { google: 'GOOGLE_GENERATIVE_AI_API_KEY', groq: 'GROQ_API_KEY', cloudflare: 'CLOUDFLARE_API_TOKEN', trinity: 'TRINITY_API_KEY' } as const;
 
 /** The models of one provider, for registering its picker row. */
 export const modelsOf = (provider: ModelProvider): { id: string; label: string }[] =>
