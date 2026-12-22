@@ -19,16 +19,39 @@ describe('publishBranch into a local project folder', () => {
   });
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-  it('creates forger/<run> in the folder without a token, leaving the checked-out files and branch alone', async () => {
-    const outcome = await publishBranch({ git: new HostGit({ allowLocalRepos: true }), repoUrl: folder, local: true, token: null, branch: 'forger/run-7', patch, truncated: false, runId: 'run-7' });
+  const run = (branch = 'forger/run-7') => publishBranch({ git: new HostGit({ allowLocalRepos: true }), repoUrl: folder, local: true, token: null, branch, patch, truncated: false, runId: branch.split('/')[1]! });
+
+  it('creates forger/<run> in the folder without a token and brings the folder up to it, so the files are really there', async () => {
+    const outcome = await run();
     expect(outcome).toMatchObject({ pushed: true, local: true });
     expect(outcome.notice).toContain('forger/run-7');
     expect(outcome.notice).toContain(folder);
-    expect(sh(folder, 'branch', '--list', 'forger/run-7')).toContain('forger/run-7');
+    expect(outcome.notice).toContain('Its files are now in the folder');
     expect(sh(folder, 'show', 'forger/run-7:hello.txt')).toBe('hello from a run');
-    expect(sh(folder, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main'); // the user's checkout is untouched
-    expect(existsSync(join(folder, 'hello.txt'))).toBe(false); // and so are their files
-    expect(readFileSync(join(folder, 'README.md'), 'utf8')).toBe('# demo\n');
+    expect(sh(folder, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+    expect(readFileSync(join(folder, 'hello.txt'), 'utf8')).toBe('hello from a run\n'); // the file is on disk, on main
+    expect(sh(folder, 'status', '--porcelain')).toBe('');
+  });
+
+  it('leaves the folder alone when it has uncommitted work, and says so; the branch is still created', async () => {
+    writeFileSync(join(folder, 'README.md'), '# my unsaved edit\n');
+    const outcome = await run();
+    expect(outcome).toMatchObject({ pushed: true, local: true });
+    expect(outcome.notice).toContain('The folder was not changed (the folder has uncommitted changes on main)');
+    expect(sh(folder, 'show', 'forger/run-7:hello.txt')).toBe('hello from a run');
+    expect(existsSync(join(folder, 'hello.txt'))).toBe(false);
+    expect(readFileSync(join(folder, 'README.md'), 'utf8')).toBe('# my unsaved edit\n'); // the user's edit is untouched
+  });
+
+  it('leaves the folder alone when it has moved on since the run started (a fast-forward is impossible)', async () => {
+    const base = sh(folder, 'rev-parse', 'HEAD');
+    writeFileSync(join(folder, 'other.txt'), 'later\n');
+    sh(folder, 'add', '-A');
+    sh(folder, 'commit', '-q', '-m', 'work after the run started');
+    const outcome = await publishBranch({ git: new HostGit({ allowLocalRepos: true }), repoUrl: folder, local: true, token: null, branch: 'forger/run-11', baseCommit: base, patch, truncated: false, runId: 'run-11' });
+    expect(outcome.notice).toContain('The folder was not changed');
+    expect(existsSync(join(folder, 'hello.txt'))).toBe(false);
+    expect(sh(folder, 'log', '-1', '--format=%s')).toBe('work after the run started');
   });
 
   it('still refuses the dangerous patches (a workflow file, a path inside .git) and still needs a token for GitHub', async () => {

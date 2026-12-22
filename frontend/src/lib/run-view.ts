@@ -35,14 +35,14 @@ export type RunOutcome =
   | { kind: "pushed"; url: string }
   | { kind: "pushed-unsafe"; text: string } // a branchUrl that is not a GitHub https URL: shown as text, never linked
   | { kind: "not-pushed"; reason?: string } // sandbox run, nothing pushed
-  | { kind: "local"; branch?: string; path?: string } // a branch created inside the project's local git folder (nothing pushed)
+  | { kind: "local"; branch?: string; path?: string; applied?: boolean } // a branch created inside the project's local git folder (nothing pushed)
   | { kind: "proposal" } // text mode, as before
   | { kind: "legacy" }; // seeded or mock run: the old link built from repoUrl
 
-/** The backend's notice for a local project: "Created the branch forger/run-N in the local project folder (<path>). Merge it there when you like it." */
-export function localBranch(notice: string | undefined): { branch?: string; path?: string } | null {
+/** The backend's notice for a local project: "Created the branch forger/run-N in the local project folder (<path>)." then either "Its files are now in the folder." or "The folder was not changed (<why>). Merge it there when you like it." */
+export function localBranch(notice: string | undefined): { branch?: string; path?: string; applied: boolean } | null {
   if (!notice || !/in the local project folder/i.test(notice)) return null;
-  return { branch: /Created the branch (\S+) in the local/i.exec(notice)?.[1], path: /local project folder \((.+)\)\. Merge/i.exec(notice)?.[1] };
+  return { branch: /Created the branch (\S+) in the local/i.exec(notice)?.[1], path: /local project folder \((.+?)\)\./i.exec(notice)?.[1], applied: /files are now in the folder/i.test(notice) };
 }
 
 /** `git -C "<path>" merge <branch>`, with the path quoted for a POSIX shell. */

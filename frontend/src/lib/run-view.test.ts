@@ -100,9 +100,13 @@ describe("canResume", () => {
 });
 
 describe("local project runs", () => {
-  const notice = "Created the branch forger/run-7 in the local project folder (/home/me/forger-projects/notes). Merge it there when you like it.";
+  const notice = "Created the branch forger/run-7 in the local project folder (/home/me/forger-projects/notes). The folder was not changed (the folder has uncommitted changes on main). Merge it there when you like it.";
   it("a branch created in the local folder is its own outcome, with no GitHub link", () => {
-    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice }, {})).toEqual({ kind: "local", branch: "forger/run-7", path: "/home/me/forger-projects/notes" });
+    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice }, {})).toEqual({ kind: "local", branch: "forger/run-7", path: "/home/me/forger-projects/notes", applied: false });
+  });
+  it("when the files were put in the folder the outcome says so", () => {
+    const done = "Created the branch forger/run-7 in the local project folder (/home/me/forger-projects/notes). Its files are now in the folder.";
+    expect(runOutcome({ mode: "sandbox", branchPushed: true, notice: done }, {})).toMatchObject({ kind: "local", applied: true, path: "/home/me/forger-projects/notes" });
   });
   it("GitHub outcomes are unchanged", () => {
     expect(runOutcome({ mode: "sandbox", branchPushed: true, notice: "Pushed." }, { branchUrl: "https://github.com/o/r/tree/b" }).kind).toBe("pushed");
@@ -110,7 +114,7 @@ describe("local project runs", () => {
     expect(runOutcome({ mode: "sandbox", branchPushed: true, notice: "Something else" }, {}).kind).toBe("not-pushed");
   });
   it("localBranch reads the notice", () => {
-    expect(localBranch(notice)).toEqual({ branch: "forger/run-7", path: "/home/me/forger-projects/notes" });
+    expect(localBranch(notice)).toEqual({ branch: "forger/run-7", path: "/home/me/forger-projects/notes", applied: false });
     expect(localBranch("Not pushed: no token")).toBeNull();
     expect(localBranch(undefined)).toBeNull();
   });

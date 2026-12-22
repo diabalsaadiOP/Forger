@@ -288,7 +288,7 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
         {outcome.kind === "local" && (
           <div role="note" className="flex flex-col gap-2 border-b border-divider px-5 py-3 text-[13px] leading-normal text-text2">
             <span className="font-semibold text-text">
-              <span aria-hidden className="text-good">✓ </span>Branch created in your local folder
+              <span aria-hidden className="text-good">✓ </span>{outcome.applied ? "The files are in your local folder" : "Branch created in your local folder"}
             </span>
             <span>
               Branch <span className="break-all font-mono">{outcome.branch ?? run.branch}</span>
@@ -297,9 +297,9 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
                   {" "}in <span className="break-all font-mono">{outcome.path}</span>
                 </>
               )}
-              . Nothing was pushed.
+              . Nothing was pushed.{outcome.applied ? " The change is committed there and the folder is on it." : " Your folder was not changed."}
             </span>
-            {outcome.path && (
+            {!outcome.applied && outcome.path && (
               <div className="flex flex-wrap items-center gap-2.5">
                 <code className="min-w-0 break-all rounded-md border border-border bg-bg2 px-2.5 py-1.5 font-mono text-xs">{mergeCommand(outcome.path, outcome.branch ?? run.branch)}</code>
                 <CopyCommandButton command={mergeCommand(outcome.path, outcome.branch ?? run.branch)} />

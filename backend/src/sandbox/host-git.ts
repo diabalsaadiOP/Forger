@@ -126,6 +126,25 @@ export class HostGit {
     await this.git([...HARDEN, 'checkout', '-q', '-b', branch, ...(startPoint ? [startPoint] : [])], { cwd: dir });
   }
 
+  /**
+   * Brings a local project folder up to `branch` (which must already exist in it) with a fast-forward only, so the files appear in the
+   * folder. Refuses, and changes nothing, when the folder has uncommitted work, is on no branch, or has moved on from the branch's base.
+   * Returns why it did not, or null when it did.
+   */
+  async fastForward(dir: string, branch: string): Promise<string | null> {
+    if (!BRANCH_RE.test(branch) || branch.includes('..')) throw new SandboxError('Branch name is not valid.');
+    const current = (await this.git(['branch', '--show-current'], { cwd: dir })).trim();
+    if (!current) return 'the folder is not on a branch';
+    if (current === branch) return null;
+    if ((await this.git(['status', '--porcelain'], { cwd: dir })).trim()) return `the folder has uncommitted changes on ${current}`;
+    try {
+      await this.git([...HARDEN, 'merge', '--ff-only', '--no-edit', `refs/heads/${branch}`], { cwd: dir });
+      return null;
+    } catch {
+      return `${current} has changes the new branch does not contain`;
+    }
+  }
+
   async headSha(dir: string): Promise<string> {
     return (await this.git(['rev-parse', 'HEAD'], { cwd: dir })).trim();
   }

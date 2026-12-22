@@ -60,7 +60,11 @@ export async function publishBranch(i: PublishInput): Promise<PublishOutcome> {
     const sha = await i.git.commitAll(dir, `forger: ${i.runId}`, AUTHOR);
     if (!sha) return notPushed(`Not pushed: the change produced no commit. ${AVAILABLE}`);
     await i.git.push(dir, i.branch, i.token ? { token: i.token } : {});
-    return i.local ? { pushed: true, notice: `Created the branch ${i.branch} in the local project folder (${i.repoUrl}). Merge it there when you like it.`, local: true } : { pushed: true, notice: null };
+    if (!i.local) return { pushed: true, notice: null };
+    // the folder is the project: put the files in it when that is safe, otherwise leave the branch for the user to merge
+    const created = `Created the branch ${i.branch} in the local project folder (${i.repoUrl}).`;
+    const why = await i.git.fastForward(i.repoUrl, i.branch).catch(() => 'the folder could not be updated');
+    return { pushed: true, notice: why === null ? `${created} Its files are now in the folder.` : `${created} The folder was not changed (${why}). Merge it there when you like it.`, local: true };
   } catch (e) {
     return notPushed(`Not pushed: the push failed (${pushFailureReason(e)}). ${AVAILABLE}`);
   } finally {
