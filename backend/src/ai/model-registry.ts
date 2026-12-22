@@ -9,8 +9,10 @@ import { CONNECTED_MODELS, PROVIDER_KEY, isConnectedModel, providerOf, type Conn
 
 /** Call options for every model call: retries cover Gemini's transient 503s, the timeout bounds a stuck call. */
 export const AI_TIMEOUT_MS = 90_000;
-export function aiCallOptions(signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(AI_TIMEOUT_MS);
+/** A tool loop is many requests (a slow model takes 30 to 50 s for one step), so the limit is on the whole loop and is much longer. */
+export const AI_TOOL_LOOP_TIMEOUT_MS = 8 * 60_000;
+export function aiCallOptions(signal?: AbortSignal, timeoutMs: number = AI_TIMEOUT_MS) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return { maxRetries: 3, abortSignal: signal ? AbortSignal.any([timeout, signal]) : timeout };
 }
 

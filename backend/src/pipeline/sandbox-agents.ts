@@ -1,12 +1,11 @@
-import { generateText, Output, stepCountIs, tool, type ToolSet } from 'ai';
+import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { aiCallOptions } from '../ai/model-registry.js';
 import type { SandboxSession } from '../sandbox/sandbox-session.js';
 import { makeSandboxTools } from '../sandbox/sandbox-tools.js';
 import type { GroundedQa, QaCommand } from '../runs/runs.types.js';
 import { layersToSystem, type PromptLayer } from './agent-factory.js';
 import { usageOf } from '../ai/usage.js';
-import type { AgentCtx } from './agents.js';
+import { generateWithTools, type AgentCtx } from './agents.js';
 import { devSummarySchema, honestText, reviewSchema, sandboxQaSchema, type ReviewOutput, type SandboxQaOutput } from './schemas.js';
 
 // The agents that work through the sandbox tools. Everything the tools return is untrusted data from the container.
@@ -125,15 +124,8 @@ export function groundQa(out: SandboxQaOutput, commands: RecordedCommand[]): Gro
 
 /** The structured answer is a nicety: when the step limit ends the loop before it, `fallback` stands in (the real work is in the sandbox). */
 export async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLayer[], tools: ToolSet, steps: number, prompt: string, schema: S) {
-  const result = await generateText({
-    model: ctx.model,
-    output: Output.object({ schema }),
-    system: layersToSystem(layers),
-    prompt,
-    tools: tools as ToolSet,
-    stopWhen: stepCountIs(steps),
-    ...aiCallOptions(ctx.signal),
-  });
+  const task = layers.at(-1);
+  const { result } = await generateWithTools(ctx, { system: layersToSystem(task ? layers.slice(0, -1) : layers), ...(task ? { task: task.text } : {}), prompt, tools: tools as ToolSet, steps, schema });
   await ctx.onUsage?.(usageOf(result.totalUsage));
   let output: z.infer<S> | undefined;
   try {
@@ -141,13 +133,13 @@ export async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLay
   } catch {
     output = undefined; // no final answer (step limit reached or unusable)
   }
-  return { output, tokens: tokensOf(result.totalUsage) };
+  return { output, tokens: tokensOf(result.totalUsage), calls: result.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)) };
 }
 
 /** Dev edits and tests in the workspace. Returns its summary only; the artifact is the real diff. */
 export async function runSandboxDev(ctx: AgentCtx, layers: PromptLayer[], session: SandboxSession) {
-  const { output, tokens } = await loop(ctx, layers, makeSandboxTools(session, { signal: ctx.signal }), DEV_STEPS, 'Make the change in the workspace now, then give your summary.', devSummarySchema);
-  return { summary: output?.summary ?? 'Dev ran out of steps before writing a summary; see the diff.', tokens };
+  const { output, tokens, calls } = await loop(ctx, layers, makeSandboxTools(session, { signal: ctx.signal }), DEV_STEPS, 'Make the change in the workspace now, then give your summary.', devSummarySchema);
+  return { summary: output?.summary ?? 'Dev ran out of steps before writing a summary; see the diff.', tokens, calls };
 }
 
 /** QA runs the tests. The returned verdict is already checked against the recorded commands. */

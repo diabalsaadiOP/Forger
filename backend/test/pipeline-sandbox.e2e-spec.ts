@@ -300,7 +300,7 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     setScript((c) => (c.role === 'dev' ? { final: devSummary } : sandboxHappy(c)));
     const { run } = await runTo('failed');
     expect(mock.calls.dev).toBe(2);
-    expect(run.notice).toBe('Dev did not change any files after being asked twice: needs a human.');
+    expect(run.notice).toBe('Dev did not change any files after being asked twice: needs a human. It called no tools.');
     expect(run.stages.find((s: { label: string }) => s.label === 'Dev').note).toEqual({ text: 'failed', tone: 'bad' });
     expect(run).not.toHaveProperty('result');
   });

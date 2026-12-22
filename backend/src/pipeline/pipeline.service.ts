@@ -4,7 +4,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { ModelRegistry } from '../ai/model-registry.js';
 import { DEFAULT_RETRY_POLICY, PROVIDER_RETRY, ProviderUnavailableError, withProviderRetry, type RetryPolicy } from '../ai/provider-retry.js';
 import { APICallError, RetryError } from 'ai';
-import { DEFAULT_MODEL_ID, providerOf, type ConnectedModelId } from '../ai/connected-models.js';
+import { DEFAULT_MODEL_ID, isConnectedModel, providerOf, type ConnectedModelId } from '../ai/connected-models.js';
 import { PROJECT_DOCS, PROJECT_LOOKUP, REPO_CREDENTIALS, SETTINGS_READER, USAGE_RECORDER, WEB_SEARCH, LOCAL_REPOS, SKILL_GUIDANCE, type SkillGuidance, type LocalRepos, type FoundationKind, type ProjectDocs, type ProjectLookup, type WebSearch, type RepoCredentials, type RoleSetup, type RunRole, type SettingsReader, type UsageRecorder } from '../contracts/services.js';
 import type { Database } from '../database/database.js';
 import { projects as projectsTable } from '../projects/projects.schema.js';
@@ -84,6 +84,16 @@ const SCREEN_RETRY: RetryPolicy = { scheduleMs: [4_000], maxTotalWaitMs: 15_000 
 const SCREEN_MODEL = 'gemini-3-flash-preview';
 
 const failureNotice = (label: string) => `The ${label} agent could not finish (the model did not respond or gave an unusable answer). Try again.`;
+
+/** Everything but Gemini takes the tool loop and the structured answer as two requests (see generateWithTools). */
+const splitsStructured = (modelId: string) => isConnectedModel(modelId) && providerOf(modelId) !== 'google';
+
+/** What the model did with its tools, for a failure notice: "It called read_file x2, list_files x1." */
+const describeCalls = (calls: string[]): string => {
+  const n = new Map<string, number>();
+  for (const c of calls) n.set(c, (n.get(c) ?? 0) + 1);
+  return calls.length ? `It called ${[...n].map(([k, v]) => `${k} x${v}`).join(', ')}.` : 'It called no tools.';
+};
 
 const PROVIDER_NAME = { google: 'Gemini', groq: 'Groq', cloudflare: 'Cloudflare', trinity: 'The self-hosted server' } as const;
 /** A key the provider refuses (401), a plan that is missing (402) or a model the key may not use (403): waiting cannot help, another model or key can. */
@@ -271,6 +281,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     const ctx: AgentCtx = {
       model: this.models.languageModel(modelId),
       signal,
+      splitStructured: splitsStructured(modelId),
       onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: role, model: modelId, ...u }),
     };
     const label = (setup?.models.find((m) => m.id === modelId)?.label ?? modelId).split(' · ')[0]!;
@@ -302,6 +313,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       return {
         model: this.models.languageModel(modelId),
         signal,
+        splitStructured: splitsStructured(modelId),
         onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: 'foundation', model: modelId, ...u }),
       };
     };
@@ -783,7 +795,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         const files = await session.numstat();
         if (!files.length) {
           // nothing changed: Dev gets one more try, then the run fails honestly
-          if (askedAgain) return await this.giveUp(row, art, 'Dev', 'Dev did not change any files after being asked twice: needs a human.');
+          if (askedAgain) return await this.giveUp(row, art, 'Dev', `Dev did not change any files after being asked twice: needs a human. ${describeCalls(dev.calls)}`);
           askedAgain = true;
           feedback = 'You made no changes to the workspace. Implement the plan now by writing files with write_file.';
           art = { ...art, workMs: art.workMs + devMs };
