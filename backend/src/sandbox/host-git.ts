@@ -145,6 +145,33 @@ export class HostGit {
     }
   }
 
+  /** True when the folder is a git repository with nothing uncommitted (a live edit starts only then, so it never mixes with the user's own work). */
+  async isCleanRepo(dir: string): Promise<boolean> {
+    try {
+      return (await this.git(['status', '--porcelain'], { cwd: dir })).trim() === '';
+    } catch {
+      return false; // not a repository
+    }
+  }
+
+  /** Commits exactly these paths (the folder was clean, so nothing else can be in the commit). Returns the new commit, or null when nothing changed. */
+  async commitPaths(dir: string, paths: string[], message: string, author: GitAuthor): Promise<string | null> {
+    if (!paths.length || paths.some((p) => p.startsWith('-') || p.includes('\0'))) throw new SandboxError('The paths are not valid.');
+    await this.git([...HARDEN, 'add', '--', ...paths], { cwd: dir });
+    if (!(await this.git(['diff', '--cached', '--name-only'], { cwd: dir })).trim()) return null;
+    await this.git([...HARDEN, '-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-m', message.slice(0, 200)], { cwd: dir });
+    return this.headSha(dir);
+  }
+
+  /** Undoes a commit with a new commit, only while it is still the latest one and the folder is clean: it never rewrites history or touches other work. */
+  async revertHead(dir: string, sha: string, author: GitAuthor): Promise<string> {
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) throw new SandboxError('The commit is not valid.');
+    if ((await this.headSha(dir)) !== sha) throw new SandboxError('The folder has moved on since this change, so it cannot be undone automatically.');
+    if (!(await this.isCleanRepo(dir))) throw new SandboxError('The folder has uncommitted changes. Commit or stash them first.');
+    await this.git([...HARDEN, '-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, '-c', 'commit.gpgsign=false', 'revert', '--no-edit', sha], { cwd: dir });
+    return this.headSha(dir);
+  }
+
   async headSha(dir: string): Promise<string> {
     return (await this.git(['rev-parse', 'HEAD'], { cwd: dir })).trim();
   }

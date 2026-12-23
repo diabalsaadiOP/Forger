@@ -1,7 +1,8 @@
-import { Controller, ConflictException, Get, HttpCode, Inject, NotFoundException, Param, Post, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Param, Post, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { LOCAL_REPOS, PROJECT_LOOKUP, type LocalRepos, type ProjectLookup } from '../contracts/services.js';
+import { projectFolder } from '../projects/project-folder.js';
 import { CurrentTeam } from '../session/current-team.js';
 import { PreviewService } from './preview.service.js';
 
@@ -19,12 +20,8 @@ export class PreviewController {
     @Inject(LOCAL_REPOS) private readonly localRepos: LocalRepos,
   ) {}
 
-  private async folder(id: string): Promise<{ key: string; dir: string }> {
-    const project = await this.projects.findById(this.current.teamId, id);
-    if (!project) throw new NotFoundException('Project not found.');
-    const dir = this.localRepos.pathOf(project.repoUrl);
-    if (!dir) throw new ConflictException('The live preview works for projects whose code is in a local folder. This project uses a GitHub repository.');
-    return { key: `${this.current.teamId}:${id}`, dir };
+  private folder(id: string) {
+    return projectFolder(this.projects, this.localRepos, this.current.teamId, id);
   }
 
   @Get()

@@ -85,3 +85,33 @@ describe('the feedback', () => {
     expect(text).not.toContain('problem 12');
   });
 });
+
+describe('only what a change adds or makes worse is blamed on it', () => {
+  const big = (n: number) => `${Array.from({ length: n }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`;
+  const edit = (path: string, before: string, after: string): ChangedFile => ({ path, content: after, before, isNew: false });
+  it('a small edit to a file that was already over the limit passes; making it bigger does not', () => {
+    expect(rules([edit('src/App.tsx', big(400), big(400).replace('v1 = 1', 'v1 = 2'))])).not.toContain('small-pieces');
+    expect(rules([edit('src/App.tsx', big(400), big(405))])).toContain('small-pieces');
+    expect(rules([edit('src/App.tsx', big(400), big(380))])).not.toContain('small-pieces'); // shrinking is fine
+  });
+  it('an old console.log, hex color or long function is left alone; a new one is flagged', () => {
+    const old = 'console.log("a");\n';
+    expect(rules([edit('src/a.ts', old, `${old}const x = 1;\n`)])).not.toContain('names-and-comments');
+    expect(rules([edit('src/a.ts', old, `${old}console.log("b");\n`)])).toContain('names-and-comments');
+    const colors = '"#111111" "#222222" "#333333" "#444444"';
+    expect(rules([edit('src/A.tsx', `const c = ${colors};\n`, `const c = ${colors};\nconst d = 1;\n`)])).not.toContain('no-magic-values');
+    expect(rules([edit('src/A.tsx', `const c = ${colors};\n`, `const c = ${colors} + "#555555";\n`)])).toContain('no-magic-values');
+    const longFn = (extra: number) => `export function build() {\n${n(44 + extra, '  items.push("a");')}}\n`;
+    expect(rules([edit('src/a.ts', longFn(0), longFn(0))])).not.toContain('small-pieces');
+    expect(rules([edit('src/a.ts', longFn(0), longFn(5))])).toContain('small-pieces');
+  });
+});
+
+describe('how many lines a change adds', () => {
+  it('a one-line edit to a big file does not need a test; growing it by 30 lines does', () => {
+    const big = (n: number) => `${Array.from({ length: n }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`;
+    const edited = (before: string, after: string): ChangedFile => ({ path: 'src/a.ts', content: after, before, isNew: false });
+    expect(rules([edited(big(761), big(761).replace('v1 = 1', 'v1 = 2'))])).not.toContain('tests-can-fail');
+    expect(rules([edited(big(100), big(135))])).toContain('tests-can-fail');
+  });
+});

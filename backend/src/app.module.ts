@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { HealthModule } from './health/health.module.js';
+import { LiveEditModule } from './live-edit/live-edit.module.js';
 import { PipelineModule } from './pipeline/pipeline.module.js';
 import { PreviewModule } from './preview/preview.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
@@ -31,6 +32,7 @@ import { UsageModule } from './usage/usage.module.js';
     RunsModule,
     PipelineModule,
     PreviewModule,
+    LiveEditModule,
     SettingsModule,
     ChatModule,
     UsageModule,

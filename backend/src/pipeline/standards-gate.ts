@@ -9,6 +9,13 @@ const TAIL = 700;
 /** The paths the diff creates (`new file mode`), so a rewritten file is not mistaken for a new one. */
 export const newPaths = (diff: string): Set<string> => new Set([...diff.matchAll(/^diff --git a\/.+? b\/(.+)\nnew file mode/gm)].map((m) => m[1]!));
 
+/** What an existing file held at the commit the sandbox cloned, so only what the change adds is blamed on it. Unknown (undefined) when it cannot be read. */
+async function baseContent(session: SandboxSession, path: string): Promise<string | undefined> {
+  if (!session.baseCommit || !/^[\w./@+-]+$/.test(path) || path.startsWith('-')) return undefined; // the path goes into a shell command: only plain paths
+  const r = await session.run(`git show ${session.baseCommit}:${path}`, { timeoutMs: 20_000 }).catch(() => null);
+  return r && r.exitCode === 0 && !r.truncated ? r.stdout : undefined;
+}
+
 /**
  * The hard limits of the engineering standards, applied to what Dev changed in the workspace: the program checks (size, tests that can
  * fail, tokens, accessibility, validation, scripts), then the project's own `lint` and `typecheck` scripts are run. Nothing here is the
@@ -19,7 +26,9 @@ export async function runStandardsGate(session: SandboxSession, changed: { path:
   const files: ChangedFile[] = [];
   for (const f of changed.filter((c) => c.added > 0).slice(0, MAX_FILES)) {
     const read = await session.readFile(f.path).catch(() => null);
-    if (read && !read.truncated && read.content.length <= MAX_FILE_BYTES) files.push({ path: f.path, content: read.content, isNew: fresh.has(f.path) });
+    if (!read || read.truncated || read.content.length > MAX_FILE_BYTES) continue;
+    const isNew = fresh.has(f.path);
+    files.push({ path: f.path, content: read.content, isNew, before: isNew ? null : await baseContent(session, f.path) });
   }
   const packageJson = (await session.readFile('package.json').catch(() => null))?.content ?? null;
   // a new codebase: nothing in the workspace is source code except what was just written

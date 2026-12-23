@@ -174,6 +174,24 @@ export type PreviewState = {
   logs: string[];
 };
 
+/** A quick edit made live from the chat: the model changes files in the project folder while the app reloads. */
+export type LiveEvent =
+  | { type: "status"; text: string }
+  | { type: "file"; path: string; isNew: boolean; added: number; removed: number; diff: string }
+  | { type: "check"; ok: boolean; text: string; issues?: string[] }
+  | { type: "commit"; sha: string; message: string };
+export type LiveOutcome = "committed" | "too_big" | "unclear" | "rejected" | "nochange" | "undone" | "failed";
+export type LiveJob = {
+  id: string;
+  message: string;
+  status: "running" | "done";
+  outcome?: LiveOutcome;
+  summary?: string; // what it did, or why it did not
+  commit?: { sha: string; short: string };
+  events: LiveEvent[];
+  startedAt: string;
+};
+
 export type ToolCall = { name: string; input: string; result: string };
 
 /**
@@ -317,6 +335,10 @@ export interface ForgerApi {
   /** Continues a failed or cancelled run where it stopped; 409 for any other status. */
   resumeRun(runId: string): Promise<RunDetail>;
   /** The live preview (local-folder projects): its state, start it, stop it. Start and stop reject with the server's message (409 for a GitHub project). */
+  listLiveEdits(projectId: string): Promise<LiveJob[]>;
+  /** Rejects with the server's message (409: uncommitted changes in the folder, or another edit running). */
+  startLiveEdit(projectId: string, message: string, modelId?: string): Promise<LiveJob>;
+  undoLiveEdit(projectId: string, editId: string): Promise<LiveJob>;
   getPreview(projectId: string): Promise<PreviewState>;
   startPreview(projectId: string): Promise<PreviewState>;
   stopPreview(projectId: string): Promise<PreviewState>;

@@ -8,6 +8,8 @@ export interface ChangedFile {
   content: string;
   /** The file did not exist before this change. */
   isNew: boolean;
+  /** What the file held before, when it did. A problem the file already had is not blamed on this change: only a problem it adds or makes worse is. */
+  before?: string | null;
 }
 export interface StandardsInput {
   files: ChangedFile[];
@@ -79,6 +81,10 @@ function parsePackage(text: string | null | undefined): PackageJson | null {
   }
 }
 
+const count = (text: string | null | undefined, re: RegExp): number => (text ? (text.match(re)?.length ?? 0) : 0);
+/** The file has more of this than before: a problem this change adds (an old one is left for whoever fixes that file). */
+const grew = (f: ChangedFile, re: RegExp): boolean => count(f.content, re) > count(f.before, re);
+
 export function checkStandards({ files, packageJson, allNew: newCodebase }: StandardsInput): StandardsIssue[] {
   const out: StandardsIssue[] = [];
   const add = (rule: string, message: string, path?: string) => out.push({ rule, message, ...(path ? { path } : {}) });
@@ -90,14 +96,17 @@ export function checkStandards({ files, packageJson, allNew: newCodebase }: Stan
   for (const f of source) {
     const n = lines(f.content);
     const limit = COMPONENT.test(f.path) ? LIMITS.component : LIMITS.file;
-    if (n > limit) add('small-pieces', `${f.path} has ${n} lines; the limit is ${limit}. Split it by responsibility (${COMPONENT.test(f.path) ? 'components, hooks and helpers in their own files' : 'routes, services and data in their own files'}).`, f.path);
-    for (const fn of longFunctions(f.content, LIMITS.fn)) add('small-pieces', `${f.path}: function ${fn.name} has ${fn.length} lines; the limit is ${LIMITS.fn}. Split it.`, f.path);
-    if (!TOKENS.test(f.path) && (f.content.match(/#[0-9a-fA-F]{6}\b/g)?.length ?? 0) > LIMITS.hexColors) add('no-magic-values', `${f.path} hard-codes colors as hex values. Use the design tokens (CSS variables or the Tailwind theme).`, f.path);
-    if (/\bconsole\.log\(/.test(f.content)) add('names-and-comments', `${f.path} has console.log. Remove it, or use console.info/warn/error or a logger.`, f.path);
-    if (/(api[_-]?key|secret|password|token)\s*[:=]\s*['"][A-Za-z0-9_\-./+=]{16,}['"]/i.test(f.content)) add('validate-at-edges', `${f.path} looks like it contains a secret in code. Read it from the environment.`, f.path);
+    const was = f.before == null ? 0 : lines(f.before);
+    if (n > limit && (f.isNew || n > was)) add('small-pieces', `${f.path} has ${n} lines; the limit is ${limit}. Split it by responsibility (${COMPONENT.test(f.path) ? 'components, hooks and helpers in their own files' : 'routes, services and data in their own files'}).`, f.path);
+    const oldLong = new Map((f.before == null ? [] : longFunctions(f.before, LIMITS.fn)).map((x) => [x.name, x.length]));
+    for (const fn of longFunctions(f.content, LIMITS.fn)) if (fn.length > (oldLong.get(fn.name) ?? 0)) add('small-pieces', `${f.path}: function ${fn.name} has ${fn.length} lines; the limit is ${LIMITS.fn}. Split it.`, f.path);
+    const hex = count(f.content, /#[0-9a-fA-F]{6}\b/g);
+    if (!TOKENS.test(f.path) && hex > LIMITS.hexColors && hex > count(f.before, /#[0-9a-fA-F]{6}\b/g)) add('no-magic-values', `${f.path} hard-codes colors as hex values. Use the design tokens (CSS variables or the Tailwind theme).`, f.path);
+    if (grew(f, /\bconsole\.log\(/g)) add('names-and-comments', `${f.path} has console.log. Remove it, or use console.info/warn/error or a logger.`, f.path);
+    if (grew(f, /(api[_-]?key|secret|password|token)\s*[:=]\s*['"][A-Za-z0-9_\-./+=]{16,}['"]/gi)) add('validate-at-edges', `${f.path} looks like it contains a secret in code. Read it from the environment.`, f.path);
     if (COMPONENT.test(f.path)) {
-      if (/<img\b(?![^>]*\balt=)/.test(f.content)) add('accessible', `${f.path} has an <img> without alt text.`, f.path);
-      if (/<div\b[^>]*\bonClick=/.test(f.content)) add('accessible', `${f.path} has a clickable <div>. Use a <button> or <a>.`, f.path);
+      if (grew(f, /<img\b(?![^>]*\balt=)/g)) add('accessible', `${f.path} has an <img> without alt text.`, f.path);
+      if (grew(f, /<div\b[^>]*\bonClick=/g)) add('accessible', `${f.path} has a clickable <div>. Use a <button> or <a>.`, f.path);
     }
     if (newCodebase && /\.(jsx|js|mjs|cjs)$/.test(f.path)) add('typescript', `${f.path} is JavaScript. Write TypeScript (${f.path.endsWith('x') ? '.tsx' : '.ts'}) with strict on.`, f.path);
   }
@@ -106,7 +115,8 @@ export function checkStandards({ files, packageJson, allNew: newCodebase }: Stan
   if (reads.length && !['zod', 'valibot', 'joi', 'yup', 'class-validator', 'arktype'].some((d) => d in deps)) add('validate-at-edges', `${reads[0]!.path} reads request input but the project has no validation library. Parse every body and query with a Zod schema.`, reads[0]!.path);
 
   for (const t of tests) if (!realAssertions(t.content)) add('tests-can-fail', `${t.path} has no assertion that can fail (for example assert(true)). Test real behaviour.`, t.path);
-  const added = source.reduce((n, f) => n + lines(f.content), 0);
+  // lines this change adds: a new file counts whole, an edited one only by how much it grew (a one-line edit to a big file adds one line)
+  const added = source.reduce((n, f) => n + (f.isNew || f.before == null ? lines(f.content) : Math.max(0, lines(f.content) - lines(f.before))), 0);
   if (!tests.length && added >= LIMITS.testlessLines) add('tests-can-fail', `The change adds ${added} lines of source and no test file. Add a test of real behaviour.`);
 
   if (pkg && (newCodebase || files.some((f) => f.path === 'package.json'))) {
