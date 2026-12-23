@@ -45,6 +45,19 @@ export const CRITICAL = [1, 3, 6, 12];
  * later runs follow triage, always add a missing core document, and the interview-based persona choice interviews again and rewrites Authenticity.
  * The Researcher only runs with an interview: it fills what the interview left open.
  */
+const VISUAL = /\b(re-?design\w*|restyl\w*|revamp\w*|re-?brand\w*|overhaul\w*|facelift|look and feel|new look|visual\w*|theme\w*|dark mode|light mode|layout\w*|ui|ux|user interface|colou?rs?|fonts?|typography|styl(e|es|ing)|screens?|mock-?ups?)\b|تصميم|واجهة|ألوان|شاشة|شاشات|مظهر/i;
+const REBRAND = /\bre-?brand\w*|\bnew (brand|identity)\b|هوية/i;
+
+/**
+ * Documents a request needs refreshed whatever the Triage model says: a request about how the product looks always needs a new Design document
+ * (the Design stage is where the screens are drawn and approved), and a rebrand also its Authenticity document. Triage prefers refreshing less,
+ * and for "redesign the app" it once chose nothing, so Dev built with no new design.
+ */
+export function forcedRefresh(request: string): FoundationKind[] {
+  if (!VISUAL.test(request)) return [];
+  return REBRAND.test(request) ? ['authenticity', 'design'] : ['design'];
+}
+
 export function chooseKinds(have: Set<FoundationKind>, triage: { refresh: FoundationKind[] } | null, interviewPersona = false, research = false): { kinds: FoundationKind[]; interview: boolean } {
   const missing = CORE_KINDS.filter((k) => !have.has(k));
   const first = missing.length === CORE_KINDS.length; // the first run of a project

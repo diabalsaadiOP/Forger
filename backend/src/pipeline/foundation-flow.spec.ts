@@ -1,5 +1,5 @@
 import type { ProjectDocRecord } from '../contracts/services.js';
-import { CRITICAL, DIMENSIONS, checkGate, chooseKinds, foundationStages, foundationText, groundScore, nextStep, personaFromAuthenticity, renderAuthenticity, stageText } from './foundation-flow.js';
+import { CRITICAL, DIMENSIONS, checkGate, chooseKinds, forcedRefresh, foundationStages, foundationText, groundScore, nextStep, personaFromAuthenticity, renderAuthenticity, stageText } from './foundation-flow.js';
 
 const all = (score: number, evidence = 'brief.md §2') => DIMENSIONS.map((d) => ({ id: d.id, score, evidence, summary: `s${d.id}` }));
 const doc = (kind: ProjectDocRecord['kind'], content: string): ProjectDocRecord => ({ id: 1, kind, title: kind, content, status: 'approved', version: 1, updatedAt: new Date() });
@@ -172,5 +172,15 @@ describe('personaFromAuthenticity', () => {
 
   it('does not copy the score table or free text outside the rules and brief', () => {
     expect(personaFromAuthenticity('X', doc)!.summary).not.toContain('| Lens |');
+  });
+});
+
+describe('forcedRefresh: a request about the look always refreshes the design', () => {
+  it('redesigns, restyles, themes, layouts and screens refresh design; a rebrand also refreshes authenticity', () => {
+    for (const r of ['i want to redesign the app', 'Restyle the dashboard', 'add dark mode', 'new layout for the vault page', 'add a login screen', 'change the colors', 'أريد تصميم جديد للتطبيق']) expect(forcedRefresh(r), r).toEqual(['design']);
+    expect(forcedRefresh('rebrand the product with a new identity')).toEqual(['authenticity', 'design']);
+  });
+  it('a request that is not about the look forces nothing', () => {
+    for (const r of ['fix the login bug', 'add an export to CSV endpoint', 'speed up the database query', 'rename the user table']) expect(forcedRefresh(r), r).toEqual([]);
   });
 });

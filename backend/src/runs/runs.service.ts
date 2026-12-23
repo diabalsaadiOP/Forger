@@ -14,6 +14,7 @@ import { answerFoundation, approveFoundation, foundationGate, rejectFoundation }
 import { approve, cancel, reject, resume, startStages, type ResumePhase, type RunTransition } from './run-state.js';
 import { runCounters, runs } from './runs.schema.js';
 import type { StartRun } from './runs.schemas.js';
+import { RunActivity } from './run-activity.js';
 import { MODEL_STAGES, type ModelStage, type RunDetail, type RunRole, type RunSummary } from './runs.types.js';
 
 const GRAPH_TIMEOUT_MS = 3_000;
@@ -41,6 +42,7 @@ export class RunsService {
     private readonly current: CurrentTeam,
     private readonly models: ModelRegistry,
     private readonly pipeline: PipelineService,
+    private readonly activity: RunActivity,
     private readonly runGraph: RunGraph,
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Inject(PERSONA_WRITER) private readonly personaWriter: PersonaWriter,
@@ -321,6 +323,10 @@ export class RunsService {
     // the model each stage uses now: its own choice, else the run's model for the role (the document stages share the Architect's)
     detail.stageModels = Object.fromEntries(MODEL_STAGES.map((st) => [st, r.artifacts?.stageModels?.[st] ?? r.models?.[st in (r.models ?? {}) ? (st as RunRole) : 'architect'] ?? DEFAULT_MODEL_ID]));
     if (r.notice) detail.notice = r.notice;
+    if (r.status === 'running') {
+      const activity = this.activity.list(r.id);
+      if (activity.length) detail.activity = activity;
+    }
     if (r.artifacts?.foundation) detail.foundation = r.artifacts.foundation;
     if (r.plan) detail.plan = r.plan;
     if (r.result) detail.result = { ...r.result, patchAvailable: Boolean(r.artifacts?.patchText) };

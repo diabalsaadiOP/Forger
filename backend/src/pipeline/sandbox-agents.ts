@@ -138,7 +138,7 @@ export async function loop<S extends z.ZodType>(ctx: AgentCtx, layers: PromptLay
 
 /** Dev edits and tests in the workspace. Returns its summary only; the artifact is the real diff. */
 export async function runSandboxDev(ctx: AgentCtx, layers: PromptLayer[], session: SandboxSession) {
-  const { output, tokens, calls } = await loop(ctx, layers, makeSandboxTools(session, { signal: ctx.signal }), DEV_STEPS, 'Make the change in the workspace now, then give your summary.', devSummarySchema);
+  const { output, tokens, calls } = await loop(ctx, layers, makeSandboxTools(session, { signal: ctx.signal, ...(ctx.onTool ? { onEvent: ctx.onTool } : {}) }), DEV_STEPS, 'Make the change in the workspace now, then give your summary.', devSummarySchema);
   return { summary: output?.summary ?? 'Dev ran out of steps before writing a summary; see the diff.', tokens, calls };
 }
 

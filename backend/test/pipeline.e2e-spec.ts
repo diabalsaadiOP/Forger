@@ -45,7 +45,7 @@ const settingsDouble: SettingsReader = {
   roleSetups: async () => roles,
   models: async () => models,
 };
-const body = { request: 'Add dark mode', personaId: 'enterprise-saas', models: { architect: flash, dev: flash, qa: flash, review: flash } };
+const body = { request: 'Add a CSV export', personaId: 'enterprise-saas', models: { architect: flash, dev: flash, qa: flash, review: flash } };
 
 describe('Agent pipeline (e2e, scripted model)', () => {
   let t: TestDatabase;
@@ -178,7 +178,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     expect(run.plan.promptLayers.map((l: { label: string }) => l.label.slice(0, 3))).toEqual(['1 ·', '2 ·', '3 ·', '4 ·', '5 ·']);
     expect(run.plan.promptLayers[3].label).toBe('4 · Project foundation');
     const artifacts = await nodes('Artifact', id);
-    expect(artifacts).toEqual([{ id: `${id}-plan`, title: 'Plan: Add dark mode', summary: plan.approach, kind: 'plan', runId: id, projectId: 'client-portal' }]);
+    expect(artifacts).toEqual([{ id: `${id}-plan`, title: 'Plan: Add a CSV export', summary: plan.approach, kind: 'plan', runId: id, projectId: 'client-portal' }]);
     expect(await nodes('Decision', id)).toEqual([expect.objectContaining({ id: `${id}-decision`, kind: 'decision', title: plan.decision.title, runId: id })]);
     // untrusted data stays in delimited blocks
     expect(mock.prompts[0]).toContain('<request>');
@@ -206,7 +206,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     expect(artifacts.map((a) => a.kind).sort()).toEqual(['patch', 'plan', 'review', 'test-report']);
     expect(artifacts.every((a) => a.projectId === 'client-portal' && a.title && a.summary)).toBe(true);
     const runNode = await g.graph.read<{ status: string; title: string }>(g.teamId, 'MATCH (r:Run {id: $id, teamId: $teamId}) RETURN r.status AS status, r.title AS title', { id });
-    expect(runNode).toEqual([{ status: 'done', title: 'Add dark mode' }]);
+    expect(runNode).toEqual([{ status: 'done', title: 'Add a CSV export' }]);
   });
 
   it('tokens are counted per run (per agent) and per project, and a project delete removes them', async () => {
@@ -417,7 +417,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
     it('the architect\'s graph search shows where a finding came from', async () => {
       const searched: string[] = [];
       reset((role, call, s) => {
-        if (role === 'architect' && call === 1) return { toolCall: { query: 'Add dark mode' }, finalAnswer: plan };
+        if (role === 'architect' && call === 1) return { toolCall: { query: 'Add a CSV export' }, finalAnswer: plan };
         return happy(role, call, s);
       });
       const earlier = await toGate(); // a run on client-portal whose plan is now in the graph
@@ -465,6 +465,16 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       }
       await atGate(id, 'review');
       expect([...mock.toolsOffered.design]).toEqual([]);
+      await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
+    });
+
+    it('a request about the look gets a Design stage even when Triage says it is small (run-151: "redesign the app" skipped the design)', async () => {
+      reset((role, call, s) => (role === 'triage' ? { complexity: 'small', refresh: [], reason: 'Looks like a tweak.' } : happy(role, call, s)));
+      const id = (await http().post('/api/projects/client-portal/runs').send({ ...body, request: 'I want to redesign the app' }).expect(201)).body.runId as string;
+      const review = await atGate(id, 'review');
+      expect(review.foundation).toMatchObject({ kinds: ['design'], step: 'design', interview: false });
+      expect(review.stages.map((s: { label: string }) => s.label).slice(0, 2)).toEqual(['Design', 'Architect']);
+      expect(review.foundation.draft.screens?.length).toBeGreaterThan(0); // the screens are there to look at and approve
       await http().post(`/api/runs/${id}/cancel`).send({}).expect(200);
     });
 

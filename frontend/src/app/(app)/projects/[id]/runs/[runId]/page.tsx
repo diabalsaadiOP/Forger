@@ -191,7 +191,29 @@ function WorkingPanel({ run }: { run: RunDetail }) {
         {body} You can leave this page: the run keeps going.
       </p>
       {run.notice && <p className="m-0 break-words text-[13px] leading-normal text-text2">{run.notice}</p>}
+      <LiveActivity activity={run.activity} />
     </section>
+  );
+}
+
+/** Dev's file writes and commands as they happen (the page refreshes every few seconds), newest first. */
+function LiveActivity({ activity }: { activity: RunDetail["activity"] }) {
+  if (!activity?.length) return null;
+  const files = new Set(activity.filter((a) => a.path).map((a) => a.path)).size;
+  return (
+    <div className="mt-1 border-t border-divider pt-2.5">
+      <div className="text-xs text-muted">
+        Live · {files} {files === 1 ? "file" : "files"} written so far
+      </div>
+      <ul aria-label="What Dev is doing" className="m-0 mt-1.5 flex list-none flex-col gap-1 p-0 font-mono text-[12.5px] text-text3">
+        {activity.slice(-8).reverse().map((a) => (
+          <li key={a.at + a.text} className="flex justify-between gap-3">
+            <span className="min-w-0 break-all">{a.text}</span>
+            <span className="shrink-0 text-muted">{new Date(a.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -299,6 +321,11 @@ function Result({ run, result, projectId }: { run: RunDetail; result: RunResult;
               )}
               . Nothing was pushed.{outcome.applied ? " The change is committed there and the folder is on it." : " Your folder was not changed."}
             </span>
+            {outcome.applied && (
+              <Link href={`/projects/${projectId}/chat`} className="w-fit text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                See it running in the chat (Live preview)
+              </Link>
+            )}
             {!outcome.applied && outcome.path && (
               <div className="flex flex-wrap items-center gap-2.5">
                 <code className="min-w-0 break-all rounded-md border border-border bg-bg2 px-2.5 py-1.5 font-mono text-xs">{mergeCommand(outcome.path, outcome.branch ?? run.branch)}</code>

@@ -231,12 +231,14 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     });
     const id = await toGate();
     const seen = new Set<string>();
+    const activity = new Set<string>();
     await approve(id);
     const poll = (async () => {
       for (;;) {
         const run = await get(id);
         if (run.status !== 'running') return;
         if (run.notice) seen.add(run.notice);
+        for (const a of run.activity ?? []) activity.add(a.text); // what Dev is doing, live
         const current = run.stages.find((s: { state: string }) => s.state === 'current');
         if (current?.meta) expect([run.notice, 'running']).toContain(current.meta); // stage meta and notice carry the same phase text
         await sleep(15);
@@ -245,6 +247,8 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     await poll;
     await waitFor(id, 'done');
     expect([...seen]).toEqual(expect.arrayContaining(['Preparing sandbox', 'Installing dependencies', 'Dev working', 'QA running tests', 'Reviewing', 'Publishing branch']));
+    expect([...activity]).toContain('Wrote src/sum.js (1 lines)'); // the run page can follow Dev's writes while it works
+    expect((await get(id)).activity).toBeUndefined(); // and there is no feed once the run is over
     slowPush.mockRestore();
   });
 

@@ -62,7 +62,7 @@ describe('Projects and runs (e2e)', () => {
   let graphDown = false;
   const http = () => request(app.getHttpServer());
   const flash = 'gemini-3.5-flash-lite';
-  const goodBody = { request: 'Add dark mode', personaId: 'enterprise-saas', models: { architect: flash, dev: flash, qa: flash, review: 'gemini-3-flash-preview' } };
+  const goodBody = { request: 'Add a CSV export', personaId: 'enterprise-saas', models: { architect: flash, dev: flash, qa: flash, review: 'gemini-3-flash-preview' } };
   // The scripted model: happy path, with an optional hold so a test can look at a run mid-flight.
   let hold: { role: Role; release: Promise<void> } | undefined;
   const script: Script = async (role, call, signal) => {
@@ -229,13 +229,13 @@ describe('Projects and runs (e2e)', () => {
       hold = { role: 'architect', release: new Promise<void>((r) => (release = r)) };
       const { body } = await http()
         .post('/api/projects/client-portal/runs')
-        .send({ ...goodBody, request: '  Add dark mode  ' })
+        .send({ ...goodBody, request: '  Add a CSV export  ' })
         .expect(201);
       expect(body.runId).toMatch(/^run-\d+$/);
       const run = (await http().get(`/api/runs/${body.runId}`).expect(200)).body;
       expect(run).toMatchObject({
         projectId: 'client-portal',
-        request: 'Add dark mode',
+        request: 'Add a CSV export',
         status: 'running',
         stage: 'Architect',
         branch: `forger/${body.runId}`,

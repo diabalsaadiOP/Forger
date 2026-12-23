@@ -1,6 +1,7 @@
 import { generateText, Output, stepCountIs, tool, type LanguageModel, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { AI_TOOL_LOOP_TIMEOUT_MS, aiCallOptions } from '../ai/model-registry.js';
+import type { ToolEvent } from '../sandbox/sandbox-tools.js';
 import { usageOf, type UsageInfo } from '../ai/usage.js';
 import { ARCHITECT_STEPS } from './sandbox-agents.js';
 import { layersToSystem, type PromptLayer } from './agent-factory.js';
@@ -15,6 +16,8 @@ export type AgentCtx = {
   onUsage?: (usage: UsageInfo) => Promise<void> | void;
   /** The model cannot take tools and a JSON schema in one request (everything but Gemini): the tool loop and the structured answer are two requests. */
   splitStructured?: boolean;
+  /** Dev's file writes and commands, as they happen (the run page shows them live). Must not throw. */
+  onTool?: (e: ToolEvent) => void;
 };
 export type GraphHit = { kind: string; title: string; summary: string; /** The run it came from, its project, and what it was based on (the graph's relationships). */ run?: string | null; project?: string | null; basedOn?: string[] };
 export type GraphLookup = (query: string) => Promise<GraphHit[]>;

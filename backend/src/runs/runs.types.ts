@@ -53,6 +53,8 @@ export type RunSummary = {
 };
 
 export type RunDetail = {
+  /** What Dev is doing right now (files written, commands run), while the run works. In memory only. */
+  activity?: { at: string; text: string; path?: string; lines?: number }[];
   /** The model each stage uses now (see RunArtifacts.stageModels). */
   stageModels?: Record<string, string>;
   id: string;

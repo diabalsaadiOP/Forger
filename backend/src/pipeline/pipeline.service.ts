@@ -16,7 +16,9 @@ import { type DesignTokens } from './design-kit.js';
 import { type Mockup } from './mockup-html.js';
 import { buildLayers, buildTask, layersToView, planToText } from './agent-factory.js';
 import { graphSearchTool, runArchitect, runDev, runPersonaCheck, runQa, runReview, type AgentCtx } from './agents.js';
+import { RunActivity } from '../runs/run-activity.js';
 import { HostGit } from '../sandbox/host-git.js';
+import type { ToolEvent } from '../sandbox/sandbox-tools.js';
 import { DIFF_MAX_BYTES, type SandboxSession } from '../sandbox/sandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { SandboxBusyError, SandboxError } from '../sandbox/sandbox.types.js';
@@ -138,6 +140,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(PROJECT_DOCS) private readonly docs: ProjectDocs,
     @Inject(WEB_SEARCH) private readonly search: WebSearch,
     @Inject(LOCAL_REPOS) private readonly localRepos: LocalRepos,
+    @Optional() private readonly activity?: RunActivity,
     @Optional() @Inject(SKILL_GUIDANCE) private readonly skills?: SkillGuidance,
     @Optional() @Inject(PROVIDER_RETRY) private readonly retryPolicy: RetryPolicy = DEFAULT_RETRY_POLICY,
   ) {}
@@ -286,6 +289,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       signal,
       splitStructured: splitsStructured(modelId),
       onUsage: (u) => this.usage.record({ teamId: row.teamId, projectId: row.projectId, runId: row.id, source: role, model: modelId, ...u }),
+      // Dev's writes and commands show on the run page as they happen
+      ...(role === 'dev' && this.activity ? { onTool: (e: ToolEvent) => this.activity?.record(row.id, e.tool === 'write_file' ? { text: `Wrote ${e.path} (${e.lines} lines)`, ...(e.path ? { path: e.path } : {}), ...(e.lines !== undefined ? { lines: e.lines } : {}) } : { text: `Ran ${e.command}` }) } : {}),
     };
     const label = (setup?.models.find((m) => m.id === modelId)?.label ?? modelId).split(' · ')[0]!;
     // the approved business, authenticity and design documents go to every agent as one delimited block
@@ -783,6 +788,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       let attempts = row.attempts;
       let feedback: string | undefined;
       let askedAgain = false;
+      this.activity?.clear(row.id); // a resumed run starts with an empty feed
       const standards = standardsFor(`${row.request}\n${planToText(plan)}`).text || undefined; // the general rules plus the stack this work is in
       for (;;) {
         attempts++;

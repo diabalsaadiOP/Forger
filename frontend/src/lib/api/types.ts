@@ -141,6 +141,7 @@ export type ProjectDoc = {
 };
 
 export type RunDetail = {
+  activity?: { at: string; text: string; path?: string; lines?: number }[]; // what Dev is doing right now, while the run works
   id: string;
   projectId: string;
   projectName: string;
