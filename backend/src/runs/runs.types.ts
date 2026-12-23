@@ -162,7 +162,7 @@ export type RunArtifacts = {
   /** Active work time (model calls), not time spent waiting at the gate. */
   workMs: number;
   /** Which stage sent work back to Dev, in order. */
-  senders: ('QA' | 'Review')[];
+  senders: ('QA' | 'Review' | 'Standards')[];
   /** Artifact kinds saved to the knowledge graph so far. */
   graphSaved: string[];
   /** The Business, Authenticity and Design workflow that runs before the Architect (absent on runs from before it existed). */

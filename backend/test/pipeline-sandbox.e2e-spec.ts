@@ -248,6 +248,33 @@ describe('Pipeline on the sandbox (e2e, fake sandbox, scripted model)', () => {
     slowPush.mockRestore();
   });
 
+  it('the engineering standards: Dev is given them, a change that breaks a hard limit is sent back before QA with the measured reasons, and the retry passes', async () => {
+    const big = `${Array.from({ length: 320 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`;
+    setScript((c) => {
+      if (c.role !== 'dev' || !c.tools) return sandboxHappy(c);
+      if (c.step > 0) return { final: devSummary };
+      return { tool: 'write_file', input: { path: 'src/big.ts', content: c.call === 1 ? big : 'export const v = 1;\n' } }; // the same workspace: the second attempt rewrites the file
+    });
+    const { run } = await runTo('done');
+    expect(mock.calls.dev).toBe(2);
+    expect(mock.calls.qa).toBe(1); // the first attempt never reached QA
+    const dev = mock.prompts.filter((p) => p.role === 'dev' && p.text.includes('Role: Dev.'));
+    expect(dev[0]!.text).toContain('<engineering_standards>');
+    expect(dev[0]!.text).toContain('Small, single-purpose pieces');
+    expect(dev[1]!.text).toContain('The engineering standards check failed');
+    expect(dev[1]!.text).toContain('src/big.ts has 320 lines; the limit is 300');
+    expect(run.result.sendBacks).toBe(1);
+  });
+
+  it('a Dev that keeps breaking the standards ends the run failed with the reason, after two send-backs', async () => {
+    const big = `${Array.from({ length: 320 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`;
+    setScript((c) => (c.role === 'dev' && c.tools ? (c.step > 0 ? { final: devSummary } : { tool: 'write_file', input: { path: 'src/big.ts', content: big } }) : sandboxHappy(c)));
+    const { run } = await runTo('failed');
+    expect(run.notice).toContain('still breaks the engineering standards after 2 send-backs');
+    expect(run.notice).toContain('src/big.ts has 320 lines');
+    expect(mock.calls.qa).toBe(0);
+  });
+
   it('QA is grounded: a failing test command forces a send-back whatever the model says, in the same workspace; the retry passes', async () => {
     let tests = 0;
     fake.runHandler = (command) => (command === 'npm test' && ++tests === 1 ? { exitCode: 1, stdout: 'not ok 1 - sum', stderr: 'AssertionError: 3 !== 4' } : { exitCode: 0 });

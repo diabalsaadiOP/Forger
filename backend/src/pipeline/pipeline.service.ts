@@ -22,6 +22,9 @@ import { SandboxService } from '../sandbox/sandbox.service.js';
 import { SandboxBusyError, SandboxError } from '../sandbox/sandbox.types.js';
 import { RunGraph } from './run-graph.js';
 import { publishBranch, type PublishOutcome } from './publish.js';
+import { issuesToFeedback } from './standards-check.js';
+import { runStandardsGate } from './standards-gate.js';
+import { standardsFor } from './standards.js';
 import { readTools, runSandboxDev, runSandboxQa, runSandboxReview, type ReadTools } from './sandbox-agents.js';
 import { countDiff, formatDuration, formatTokens, honestQaHeadline, honestText, MAX_SEND_BACKS, safePath, type DevOutput, type PlanOutput } from './schemas.js';
 import { stageArchitectDone, stageDevRunning, stageMeta, stagesDone, stagesFailed, stageQaRunning, stageReviewRunning } from './stages.js';
@@ -780,6 +783,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       let attempts = row.attempts;
       let feedback: string | undefined;
       let askedAgain = false;
+      const standards = standardsFor(`${row.request}\n${planToText(plan)}`).text || undefined; // the general rules plus the stack this work is in
       for (;;) {
         attempts++;
         role = 'dev';
@@ -790,7 +794,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           stages: stageMeta(stageDevRunning(row.stages, attempts, art.senders), 'Dev', 'Dev working'),
         });
         let t = Date.now();
-        const dev = await this.devSandbox(row, signal, session, buildTask('dev', { request: row.request, projectName, plan, sandbox: true, ...(approvalNote ? { approvalNote } : {}), ...(feedback ? { feedback } : {}) }));
+        const dev = await this.devSandbox(row, signal, session, buildTask('dev', { request: row.request, projectName, plan, sandbox: true, ...(approvalNote ? { approvalNote } : {}), ...(feedback ? { feedback } : {}) }), standards);
         const devMs = Date.now() - t;
         const files = await session.numstat();
         if (!files.length) {
@@ -806,6 +810,16 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         const diff = await session.diff({ maxBytes: DIFF_MAX_BYTES });
         art = { ...art, patchText: diff.diff, patchTruncated: diff.truncated, sandbox: { summary: dev.summary, files }, workMs: art.workMs + devMs };
         const shownDiff = boundedDiff(diff.diff);
+
+        // the engineering standards, measured: a finding sends the work back to Dev with the reasons
+        const breaches = await runStandardsGate(session, files, diff.diff, signal);
+        if (breaches.length) {
+          feedback = issuesToFeedback(breaches);
+          if (attempts > MAX_SEND_BACKS) return await this.giveUp(row, art, 'Dev', `The code still breaks the engineering standards after ${MAX_SEND_BACKS} send-backs (${attempts} attempts): needs a human. ${breaches.slice(0, 3).map((b) => b.message.split('\n')[0]).join(' ')}`.slice(0, 600));
+          art = { ...art, senders: [...art.senders, 'Standards'] };
+          row = await this.sendBack(row, signal, art, 'Standards check', breaches[0]!.message.split('\n')[0]!);
+          continue;
+        }
 
         row = await this.step(row, signal, {
           stage: 'QA',
@@ -835,7 +849,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
         });
         role = 'review';
         t = Date.now();
-        const review = await this.reviewSandbox(row, signal, session, buildTask('review', { request: row.request, projectName, plan, patch: shownDiff, qaReport: `${grounded.headline}\n${grounded.detail}`, sandbox: true }));
+        const review = await this.reviewSandbox(row, signal, session, buildTask('review', { request: row.request, projectName, plan, patch: shownDiff, qaReport: `${grounded.headline}\n${grounded.detail}`, sandbox: true }), standards);
         const reviewMs = Date.now() - t;
         art = { ...art, review: review.output, workMs: art.workMs + reviewMs };
         if (review.output.verdict === 'changes') {
@@ -866,9 +880,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  private async devSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
+  private async devSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string, standards?: string) {
     const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'dev', signal);
-    return this.withRetry(row, signal, () => runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task, foundation }), session));
+    return this.withRetry(row, signal, () => runSandboxDev(ctx, buildLayers({ role: 'dev', sandbox: true, pinnedSkills, persona, task, foundation, standards }), session));
   }
 
   private async qaSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
@@ -876,9 +890,9 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.withRetry(row, signal, () => runSandboxQa(ctx, buildLayers({ role: 'qa', sandbox: true, pinnedSkills, persona, task, foundation }), session));
   }
 
-  private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string) {
+  private async reviewSandbox(row: RunRow, signal: AbortSignal, session: SandboxSession, task: string, standards?: string) {
     const { persona, pinnedSkills, ctx, foundation } = await this.context(row, 'review', signal);
-    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task, foundation }), session, this.reviewMemory(row)));
+    return this.withRetry(row, signal, () => runSandboxReview(ctx, buildLayers({ role: 'review', sandbox: true, pinnedSkills, persona, task, foundation, standards }), session, this.reviewMemory(row)));
   }
 
   private async finishSandbox(row: RunRow, signal: AbortSignal, art: RunArtifacts, attempts: number, plan: PlanOutput, reviewMeta: string, outcome: PublishOutcome, repoUrl: string): Promise<void> {
@@ -946,7 +960,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** `text` is already honest for its mode (desk-check wording in text mode, the grounded headline in sandbox mode). */
-  private sendBack(row: RunRow, signal: AbortSignal, art: RunArtifacts, from: 'QA' | 'Review', text: string): Promise<RunRow> {
+  private sendBack(row: RunRow, signal: AbortSignal, art: RunArtifacts, from: 'QA' | 'Review' | 'Standards check', text: string): Promise<RunRow> {
     const n = row.attempts + 1;
     return this.step(row, signal, {
       stage: 'Dev',

@@ -42,3 +42,11 @@ Architect, Dev, QA and Review get the approved documents as one delimited, bound
 - Each foundation agent opens its own short repository clone.
 - Approval and storing the approved document are two writes, not one transaction.
 - Document text is untrusted: it is always passed to a model inside a delimited data block, never executed or used as a path.
+
+## Engineering standards (how Dev writes code)
+
+`backend/standards/` holds the rules Dev and Review are given: `general.md` always (the 9 rules), plus `frontend.md` (Next.js, TypeScript, Tailwind), `backend.md` (NestJS, TypeScript, Zod) and `mobile.md` (Expo) when the request or plan touches that stack (`pipeline/standards.ts`).
+
+After every Dev attempt the pipeline measures the change before QA sees it (`pipeline/standards-check.ts`, `standards-gate.ts`): component files over 150 lines, other files over 300, functions over 40 lines, hex colors outside the design tokens, `console.log`, secrets in code, request input without a validation library, tests with no assertion that can fail, 30 or more new lines with no test file, images without `alt`, clickable `<div>`s, JavaScript in a new codebase, missing `lint`/`typecheck`/`test` scripts, and a failing `npm run lint` or `typecheck`. Any finding sends the work back to Dev with the reasons; two send-backs end the run with the reasons.
+
+To change a rule, edit the markdown (what the model is told) and the limits in `LIMITS` (what is enforced).

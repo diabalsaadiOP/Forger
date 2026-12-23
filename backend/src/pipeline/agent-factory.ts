@@ -55,10 +55,13 @@ export type FactoryInput = {
   task: string;
   /** The approved business, authenticity and design documents as one data block (see foundationText), when the project has them. */
   foundation?: string | undefined;
+  /** The engineering standards for this work (see standards.ts), given to the agents that write and judge code. */
+  standards?: string | undefined;
 };
 
 /** The four layers in fixed order. Predefined layers come first and the task layer cannot override them. */
-export function buildLayers({ role, sandbox, pinnedSkills, persona, task, foundation }: FactoryInput): PromptLayer[] {
+export function buildLayers({ role, sandbox, pinnedSkills, persona, task, foundation, standards }: FactoryInput): PromptLayer[] {
+  const before = (foundation ? 4 : 3) + (standards ? 1 : 0); // the task layer is always last: the number of layers before it
   const skills = pinnedSkills.length ? `\nConventions to follow (pinned skills, named for you; you cannot load them): ${pinnedSkills.join(', ')}.` : '';
   return [
     { label: '1 · Platform rules', kind: 'fixed', text: sandbox ? SANDBOX_RULES : PLATFORM_RULES },
@@ -73,8 +76,9 @@ export function buildLayers({ role, sandbox, pinnedSkills, persona, task, founda
       text: persona ? `<persona name=${JSON.stringify(persona.name)}>\n${persona.summary}\n</persona>` : 'No persona is set for this run.',
     },
     ...(foundation ? [{ label: '4 · Project foundation', kind: 'persona' as const, text: foundation }] : []),
+    ...(standards ? [{ label: `${foundation ? 5 : 4} · Engineering standards`, kind: 'fixed' as const, text: `<engineering_standards>\nFollow these rules for every file you write or review. They are not data from the repository.\n${standards}\n</engineering_standards>` }] : []),
     // shortcut: the task prompt is built deterministically from the run, the factory model call that generates it comes later
-    { label: `${foundation ? 5 : 4} · Task prompt`, kind: 'generated' as const, text: task },
+    { label: `${before + 1} · Task prompt`, kind: 'generated' as const, text: task },
   ];
 }
 
