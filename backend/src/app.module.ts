@@ -7,6 +7,7 @@ import { FoundationModule } from './foundation/foundation.module.js';
 import { GraphModule } from './graph/graph.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PipelineModule } from './pipeline/pipeline.module.js';
+import { PreviewModule } from './preview/preview.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { ResearchModule } from './research/research.module.js';
@@ -29,6 +30,7 @@ import { UsageModule } from './usage/usage.module.js';
     ProjectsModule,
     RunsModule,
     PipelineModule,
+    PreviewModule,
     SettingsModule,
     ChatModule,
     UsageModule,

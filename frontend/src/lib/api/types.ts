@@ -162,6 +162,18 @@ export type RunDetail = {
   stageModels?: Record<string, string>; // the model each stage uses now, by stage key (see lib/stage-nav.ts)
 };
 
+/** The live preview of a project's app, run on this machine (local-folder projects only). */
+export type PreviewState = {
+  status: "stopped" | "installing" | "starting" | "running" | "failed";
+  kind?: "web" | "expo";
+  url?: string; // the app, to show in a frame
+  expoUrl?: string; // Expo Go opens this, and expoQr is the same as a QR code image (data URL)
+  expoQr?: string;
+  commands?: string[]; // what runs, shown before it does
+  error?: string;
+  logs: string[];
+};
+
 export type ToolCall = { name: string; input: string; result: string };
 
 /**
@@ -304,6 +316,10 @@ export interface ForgerApi {
   answerRun(runId: string, answers: { id: string; text: string }[], done?: boolean): Promise<RunDetail>;
   /** Continues a failed or cancelled run where it stopped; 409 for any other status. */
   resumeRun(runId: string): Promise<RunDetail>;
+  /** The live preview (local-folder projects): its state, start it, stop it. Start and stop reject with the server's message (409 for a GitHub project). */
+  getPreview(projectId: string): Promise<PreviewState>;
+  startPreview(projectId: string): Promise<PreviewState>;
+  stopPreview(projectId: string): Promise<PreviewState>;
   /** Chooses the model of one stage; it applies the next time that stage runs. 409 for a finished run. */
   setRunStageModel(runId: string, stage: string, model: string): Promise<RunDetail>;
   /** Saves one assistant answer (with its sources) to a project. Nothing is saved without this call. */

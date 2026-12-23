@@ -2,6 +2,7 @@ import { findMockThread, savedAnswerTitle, latestMockThread, listMockThreads, ty
 import { addMockUpload, foundationDocuments, mockDocsApi, removeMockDocs } from "./mock-docs";
 import { INTERVIEW_PERSONA } from "../persona-input";
 import { choosePersona, mockPersonasApi, personaOf, personaRows, projectPersonas, removeMockPersonas, teamPersonas } from "./mock-personas";
+import { mockPreviewApi } from "./mock-preview";
 import { mockRunApi,removeMockRuns, startMockRun } from "./mock-runs";
 import type { ChatThread, ForgerApi, WorkspaceChatThread, ModelOption, Project, RoleSetup, RunSetup, RunSummary, SettingItem, SettingsTab } from "./types";
 
@@ -229,6 +230,7 @@ export const mockApi: ForgerApi = {
     return { runId: startMockRun({ id: project.id, name: project.name, repoUrl: project.repoUrl, personaName }, input.request, interview) };
   },
   ...mockRunApi,
+  ...mockPreviewApi,
   ...mockDocsApi,
   ...mockPersonasApi,
   async getChat(projectId) {

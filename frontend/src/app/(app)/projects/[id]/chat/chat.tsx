@@ -11,6 +11,7 @@ import type { OpenChat } from "@/lib/chat-history";
 import { cannedReply } from "@/lib/chat-stream";
 import { personaLabel } from "@/lib/persona-input";
 import { stashRunRequest } from "@/lib/run-handoff";
+import { PreviewPanel } from "./preview-panel";
 
 export function Chat({ thread, threads, open, projects, live }: { thread: ChatThread; threads: ThreadSummary[]; open: OpenChat; projects: { id: string; name: string }[]; live?: { apiUrl: string } }) {
   const basePath = `/projects/${thread.project.id}/chat`;
@@ -67,6 +68,7 @@ export function Chat({ thread, threads, open, projects, live }: { thread: ChatTh
           <span className="flex items-center rounded-[7px] border border-border2 px-2.5 text-[12.5px] text-text3">Persona · {personaLabel(thread.project.persona)}</span>
         </div>
       </header>
+      {live && <PreviewPanel projectId={thread.project.id} />}
 
       <MessageLog streaming={streaming} thinking={chat.waitingForFirstToken} endRef={chat.endRef}>
         {messages.length === 0 && <p className="m-0 text-[13px] text-muted">No messages yet. Ask about the code, past decisions, or start planning a change.</p>}
