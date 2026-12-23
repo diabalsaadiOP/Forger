@@ -153,7 +153,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
 
   it('start returns at once; the Architect plan arrives with persona check, layers, tool calls and graph nodes', async () => {
     reset(async (role, call, signal) => {
-      if (role === 'architect' && call === 1) return { toolCall: { query: 'dark mode' } };
+      if (role === 'architect' && call === 1) return { toolCall: { query: 'CSV export' } };
       if (role === 'architect') await waitOrAbort(150, signal);
       return happy(role, call, signal);
     });
@@ -169,7 +169,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       approach: plan.approach,
       changes: plan.changes,
       decision: plan.decision,
-      toolCalls: ['graph_search “dark mode”'],
+      toolCalls: ['graph_search “CSV export”'],
       toolCallTotal: 1,
     });
     expect(run.plan.tokens).toMatch(/tokens$/);
@@ -423,7 +423,7 @@ describe('Agent pipeline (e2e, scripted model)', () => {
       const earlier = await toGate(); // a run on client-portal whose plan is now in the graph
       await http().post(`/api/runs/${earlier}/cancel`).send({}).expect(200);
       reset((role, call, s) => {
-        if (role === 'architect' && call === 1) return { toolCall: { query: 'Dark' }, finalAnswer: plan };
+        if (role === 'architect' && call === 1) return { toolCall: { query: 'CSV' }, finalAnswer: plan };
         return happy(role, call, s);
       });
       const later = await startOn('client-portal');
